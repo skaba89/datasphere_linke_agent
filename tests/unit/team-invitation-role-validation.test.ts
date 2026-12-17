@@ -24,9 +24,18 @@ describe('team invitations cannot escalate to owner', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.userFindUnique.mockResolvedValue(null)
-    mocks.teamFindUnique.mockResolvedValue({ members: [{ userId: 'owner-a' }], invitations: [] })
+    mocks.teamFindUnique.mockResolvedValue({
+      ownerId: 'owner-a', members: [{ userId: 'owner-a', role: 'owner' }], invitations: [],
+    })
     mocks.invitationFindFirst.mockResolvedValue(null)
     mocks.invitationCreate.mockResolvedValue({ id: 'invitation-new' })
+  })
+
+  it('rejects a caller without membership before looking up the invitee', async () => {
+    await expect(inviteMember('team-a', 'owner-b', 'invitee@example.test'))
+      .rejects.toThrow('Permission refusée')
+    expect(mocks.userFindUnique).not.toHaveBeenCalled()
+    expect(mocks.invitationCreate).not.toHaveBeenCalled()
   })
 
   it.each(['owner', 'superadmin', '', null, 123])(

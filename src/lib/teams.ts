@@ -81,34 +81,37 @@ export async function inviteMember(
     throw new Error('Rôle d’invitation invalide')
   }
 
-  // Vérifier que l'invité n'est pas déjà membre
-  const normalizedEmail = email.toLowerCase().trim()
-  const existingUser = await db.user.findUnique({ where: { email: normalizedEmail } })
-
   // Vérifier la limite de sièges
   const team = await db.team.findUnique({
     where: { id: teamId },
     include: {
       members: true,
-      invitations: { where: { status: 'pending' } },
+      invitations: { where: { status: 'pending', expiresAt: { gt: new Date() } } },
     },
   })
 
   if (!team) throw new Error('Équipe introuvable')
+  const requester = team.members.find(member => member.userId === invitedById)
+  if (!requester || !(requester.role === 'admin' ||
+    (requester.role === 'owner' && team.ownerId === invitedById))) {
+    throw new Error('Permission refusée.')
+  }
   const totalSeats = team.members.length + team.invitations.length
   if (totalSeats >= MAX_TEAM_MEMBERS) {
     throw new Error(`Limite de ${MAX_TEAM_MEMBERS} sièges atteinte. Retirez un membre avant d'inviter.`)
   }
 
   // Vérifier qu'il n'y a pas déjà une invitation pending
+  const normalizedEmail = email.toLowerCase().trim()
   const existingPending = await db.teamInvitation.findFirst({
-    where: { teamId, email: normalizedEmail, status: 'pending' },
+    where: { teamId, email: normalizedEmail, status: 'pending', expiresAt: { gt: new Date() } },
   })
   if (existingPending) {
     throw new Error('Une invitation est déjà en attente pour cet email.')
   }
 
   // Si user existe déjà et est déjà member → erreur
+  const existingUser = await db.user.findUnique({ where: { email: normalizedEmail } })
   if (existingUser) {
     const alreadyMember = await db.teamMember.findUnique({
       where: { teamId_userId: { teamId, userId: existingUser.id } },
@@ -144,6 +147,12 @@ export async function inviteMember(
 // ============================================================
 // Accepter une invitation
 // ============================================================
+export class InvitationUnavailable extends Error {
+  constructor() {
+    super('Invitation indisponible pour ce compte.')
+  }
+}
+
 export async function acceptInvitation(
   token: string,
   userId: string
@@ -153,42 +162,36 @@ export async function acceptInvitation(
     include: { team: true },
   })
 
-  if (!invitation) {
-    throw new Error('Invitation introuvable ou token invalide.')
+  if (!invitation || invitation.status !== 'pending' ||
+    (invitation.role !== 'member' && invitation.role !== 'admin') ||
+    (invitation.invitedUserId !== null && invitation.invitedUserId !== userId)) {
+    throw new InvitationUnavailable()
   }
 
-  if (invitation.status !== 'pending') {
-    throw new Error(`Invitation déjà ${invitation.status}.`)
-  }
+  await db.$transaction(async tx => {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } })
+    if (!user || user.email !== invitation.email) throw new InvitationUnavailable()
 
-  if (new Date(invitation.expiresAt) < new Date()) {
-    await db.teamInvitation.update({
-      where: { id: invitation.id },
-      data: { status: 'declined' },
+    // A concurrent revocation or redemption must win before any membership is granted.
+    // A failed membership insert rolls the claim back in the same transaction.
+    const now = new Date()
+    const claim = await tx.teamInvitation.updateMany({
+      where: {
+        id: invitation.id, token, teamId: invitation.teamId, status: 'pending',
+        role: invitation.role, email: user.email, invitedUserId: invitation.invitedUserId,
+        expiresAt: { gt: now },
+      },
+      data: { status: 'accepted', acceptedAt: now, invitedUserId: userId },
     })
-    throw new Error('Invitation expirée.')
-  }
-
-  // Vérifier que le user correspond bien à l'email invité
-  const user = await db.user.findUnique({ where: { id: userId } })
-  if (!user || user.email !== invitation.email) {
-    throw new Error('Cette invitation n\'est pas pour votre compte.')
-  }
-
-  // Transaction : créer le membership + marquer invitation accepted
-  await db.$transaction([
-    db.teamMember.create({
+    if (claim.count !== 1) throw new InvitationUnavailable()
+    await tx.teamMember.create({
       data: {
         teamId: invitation.teamId,
         userId,
         role: invitation.role,
       },
-    }),
-    db.teamInvitation.update({
-      where: { id: invitation.id },
-      data: { status: 'accepted', acceptedAt: new Date(), invitedUserId: userId },
-    }),
-  ])
+    })
+  })
 
   return { teamId: invitation.teamId, teamName: invitation.team.name }
 }
@@ -326,7 +329,10 @@ export interface ClientAssignmentWithDetails {
 // Récupérer toutes les assignments d'une team (via les clients du owner)
 export async function listClientAssignments(ownerUserId: string): Promise<ClientAssignmentWithDetails[]> {
   const assignments = await db.clientAssignment.findMany({
-    where: { client: { userId: ownerUserId } },
+    where: {
+      client: { userId: ownerUserId },
+      teamMember: { team: { ownerId: ownerUserId } },
+    },
     include: {
       client: { select: { id: true, name: true } },
       teamMember: { include: { user: { select: { id: true, email: true, name: true } } } },
@@ -410,86 +416,66 @@ export async function getUserClientPermission(
   // Owner du client → manage
   if (client.userId === userId) return 'manage'
 
-  // Chercher la membership team du user et l'assignment correspondant
-  const membership = await db.teamMember.findFirst({
-    where: { userId },
-    include: { team: true },
+  const memberships = await db.teamMember.findMany({
+    where: { userId, team: { ownerId: client.userId } },
+    select: {
+      role: true,
+      clientAssignments: { where: { clientId }, select: { permission: true } },
+    },
   })
-  if (!membership) return null
-
-  // Owner/admin de la team qui possède le client → manage
-  if (membership.role === 'owner' || membership.role === 'admin') {
-    // S'assurer que la team du user est bien celle du client (via owner)
-    if (membership.team.ownerId === client.userId) return 'manage'
-  }
-
-  // Sinon, chercher une assignment explicite
-  const assignment = await db.clientAssignment.findUnique({
-    where: { clientId_teamMemberId: { clientId, teamMemberId: membership.id } },
-  })
-  return (assignment?.permission as ClientPermission) || null
+  if (memberships.some(m => m.role === 'admin')) return 'manage'
+  const grants = memberships.filter(m => m.role === 'member')
+    .flatMap(m => m.clientAssignments.map(a => a.permission))
+  return permissions.find(permission => grants.includes(permission)) ?? null
 }
 
-// Lister les clients accessibles par un user (propriétaire + assignés)
-export async function listAccessibleClients(userId: string): Promise<Array<{
+const permissions: ClientPermission[] = ['manage', 'edit', 'view']
+const clientFields = { id: true, name: true, color: true, active: true } as const
+
+interface AccessibleClient {
   id: string
   name: string
   color: string
   active: boolean
   permission: ClientPermission
   assignedViaTeamMemberId?: string
-}>> {
-  // 1. Clients possédés
-  const owned = await db.client.findMany({
-    where: { userId },
-    select: { id: true, name: true, color: true, active: true },
-  })
-  const result: Array<{
-    id: string
-    name: string
-    color: string
-    active: boolean
-    permission: ClientPermission
-    assignedViaTeamMemberId?: string
-  }> = owned.map(c => ({ ...c, permission: 'manage' as ClientPermission }))
+}
 
-  // 2. Clients assignés via team membership
-  const membership = await db.teamMember.findFirst({
+export async function listAccessibleClients(userId: string): Promise<AccessibleClient[]> {
+  const memberships = await db.teamMember.findMany({
     where: { userId },
     select: { id: true, role: true, team: { select: { ownerId: true } } },
   })
-  if (membership) {
-    // Owner/admin → tous les clients du team owner
-    if (membership.role === 'owner' || membership.role === 'admin') {
-      const teamClients = await db.client.findMany({
-        where: { userId: membership.team.ownerId },
-        select: { id: true, name: true, color: true, active: true },
-      })
-      for (const c of teamClients) {
-        if (!result.find(r => r.id === c.id)) {
-          result.push({ ...c, permission: 'manage' })
-        }
-      }
-    } else {
-      // Membre simple → seulement les clients assignés explicitement
-      const assignments = await db.clientAssignment.findMany({
-        where: { teamMemberId: membership.id },
-        include: { client: { select: { id: true, name: true, color: true, active: true } } },
-      })
-      for (const a of assignments) {
-        if (!result.find(r => r.id === a.client.id)) {
-          result.push({
-            id: a.client.id,
-            name: a.client.name,
-            color: a.client.color,
-            active: a.client.active,
-            permission: a.permission as ClientPermission,
-            assignedViaTeamMemberId: membership.id,
-          })
-        }
+  // Owner privileges derive from Client.userId, never from a stale team role.
+  const admins = memberships.filter(m => m.role === 'admin')
+  const managed = await db.client.findMany({
+    where: { userId: { in: [userId, ...admins.map(m => m.team.ownerId)] } },
+    select: clientFields,
+  })
+  const result = new Map<string, AccessibleClient>()
+  for (const client of managed) result.set(client.id, { ...client, permission: 'manage' })
+
+  // Match each membership with its own team's owner. Independent IN filters
+  // would also accept corrupted links between two different teams.
+  const scopes = memberships.filter(m => m.role === 'member').map(m => ({
+    teamMemberId: m.id, client: { userId: m.team.ownerId },
+  }))
+  if (scopes.length) {
+    const assignments = await db.clientAssignment.findMany({
+      where: { OR: scopes },
+      select: { teamMemberId: true, permission: true, client: { select: clientFields } },
+      orderBy: { id: 'asc' },
+    })
+    for (const assignment of assignments) {
+      const permission = permissions.find(value => value === assignment.permission)
+      if (!permission) continue
+      const previous = result.get(assignment.client.id)
+      if (!previous || permissions.indexOf(permission) < permissions.indexOf(previous.permission)) {
+        result.set(assignment.client.id, {
+          ...assignment.client, permission, assignedViaTeamMemberId: assignment.teamMemberId,
+        })
       }
     }
   }
-
-  return result
+  return [...result.values()]
 }

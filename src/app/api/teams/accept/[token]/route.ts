@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getCurrentUserId } from '@/lib/auth'
-import { acceptInvitation } from '@/lib/teams'
+import { acceptInvitation, InvitationUnavailable } from '@/lib/teams'
 
 // ============================================================
 // POST /api/teams/accept/[token]
@@ -29,10 +29,12 @@ export async function POST(
       data: result,
       message: `Vous avez rejoint l'équipe "${result.teamName}" !`,
     })
-  } catch (error: any) {
-    console.error('[POST /api/teams/accept/[token]]', error)
+  } catch (error) {
+    if (error instanceof InvitationUnavailable) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 })
+    }
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }
@@ -84,10 +86,9 @@ export async function GET(
         expiresAt: invitation.expiresAt,
       },
     })
-  } catch (error: any) {
-    console.error('[GET /api/teams/accept/[token]]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }
