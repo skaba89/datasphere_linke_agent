@@ -76,9 +76,8 @@ export async function GET() {
     authUrl.searchParams.set('scope', SCOPES)
 
     return NextResponse.json({ success: true, data: { authUrl: authUrl.toString() } })
-  } catch (error: any) {
-    console.error('[GET /api/linkedin/auth]', error)
-    return NextResponse.json({ success: false, error: error.message ?? 'Erreur serveur' }, { status: 500 })
+  } catch {
+    return NextResponse.json({ success: false, error: 'Erreur serveur' }, { status: 500 })
   }
 }
 
@@ -103,6 +102,8 @@ export async function POST(request: Request) {
     // 1. Échange code → access token
     const tokenRes = await fetch(LINKEDIN_TOKEN_URL, {
       method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
@@ -114,30 +115,39 @@ export async function POST(request: Request) {
     })
 
     if (!tokenRes.ok) {
-      const errText = await tokenRes.text()
-      console.error('[LinkedIn token exchange failed]', tokenRes.status, errText)
-      return NextResponse.json({ success: false, error: `Échange du code échoué (${tokenRes.status}): ${errText}` }, { status: 502 })
+      console.error('[LinkedIn token exchange failed]', tokenRes.status)
+      return NextResponse.json({ success: false, error: `Échange du code échoué (${tokenRes.status})` }, { status: 502 })
     }
 
     const tokenData = await tokenRes.json()
     const accessToken = tokenData.access_token
-    const expiresIn = tokenData.expires_in || 5184000 // 60 jours par défaut
+    const expiresIn = tokenData.expires_in
+    if (typeof accessToken !== 'string' || !accessToken.trim() || !Number.isSafeInteger(expiresIn) || expiresIn <= 0) {
+      throw new Error('INVALID_TOKEN_RESPONSE')
+    }
     const tokenExpiresAt = new Date(Date.now() + expiresIn * 1000)
+    if (!Number.isFinite(tokenExpiresAt.getTime())) throw new Error('INVALID_TOKEN_EXPIRY')
+    const scopes = tokenData.scope === undefined ? SCOPES : tokenData.scope
+    if (typeof scopes !== 'string' || !scopes.split(/[\s,]+/).includes('w_member_social')) {
+      throw new Error('MISSING_MEMBER_SCOPE')
+    }
 
     // 2. Récupérer le profil via OpenID Connect /v2/userinfo
     // (remplace /v2/me qui est déprécié avec les nouveaux scopes)
     const profileRes = await fetch('https://api.linkedin.com/v2/userinfo', {
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error',
       headers: { Authorization: `Bearer ${accessToken}` },
     })
 
     if (!profileRes.ok) {
-      const errText = await profileRes.text()
-      console.error('[LinkedIn profile fetch failed]', profileRes.status, errText)
+      console.error('[LinkedIn profile fetch failed]', profileRes.status)
       return NextResponse.json({ success: false, error: `Profil LinkedIn inaccessible (${profileRes.status})` }, { status: 502 })
     }
 
     const profile = await profileRes.json()
     // OpenID Connect returns: sub, name, given_name, family_name, email, picture, locale
+    if (typeof profile.sub !== 'string' || !/^[A-Za-z0-9_-]+$/.test(profile.sub)) throw new Error('INVALID_SUBJECT')
     const organizationId = `urn:li:person:${profile.sub}`
     const displayName = profile.name || [profile.given_name, profile.family_name].filter(Boolean).join(' ') || 'Utilisateur LinkedIn'
     const email = profile.email || null
@@ -149,21 +159,20 @@ export async function POST(request: Request) {
       update: {
         displayName, email, pictureUrl,
         accessToken: encryptLinkedInToken(accessToken),
-        tokenExpiresAt, scopes: SCOPES,
+        tokenExpiresAt, scopes, refreshToken: null,
         status: 'active', lastSyncAt: new Date(),
       },
       create: {
         userId, organizationId, displayName, email, pictureUrl,
         accessToken: encryptLinkedInToken(accessToken),
-        tokenExpiresAt, scopes: SCOPES,
+        tokenExpiresAt, scopes, refreshToken: null,
         status: 'active', lastSyncAt: new Date(),
       },
     })
 
     const { accessToken: _a, refreshToken: _r, ...safe } = account as any
     return NextResponse.json({ success: true, data: safe }, { status: 201 })
-  } catch (error: any) {
-    console.error('[POST /api/linkedin/auth]', error)
-    return NextResponse.json({ success: false, error: error.message ?? 'Erreur serveur' }, { status: 500 })
+  } catch {
+    return NextResponse.json({ success: false, error: 'Erreur serveur' }, { status: 500 })
   }
 }

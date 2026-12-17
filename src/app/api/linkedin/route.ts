@@ -41,10 +41,9 @@ export async function GET() {
     })
 
     return NextResponse.json({ success: true, data: accounts })
-  } catch (error: any) {
-    console.error('[GET /api/linkedin]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }
@@ -182,7 +181,6 @@ export async function POST(request: Request) {
     const { accessToken: _omit, refreshToken: _omit2, ...safe } = account as any
     return NextResponse.json({ success: true, data: safe }, { status: 201 })
   } catch (error: any) {
-    console.error('[POST /api/linkedin]', error)
 
     // Cas où l'utilisateur tente quand même un create ailleurs -> message clair
     if (error?.code === 'P2002') {
@@ -190,14 +188,14 @@ export async function POST(request: Request) {
         {
           success: false,
           error:
-            'Un compte LinkedIn existe déjà pour cet utilisateur/organisation. Utilisez PUT pour le réactiver.',
+            'Un compte LinkedIn existe déjà pour cet utilisateur/organisation. Reconnectez-vous via OAuth.',
         },
         { status: 409 }
       )
     }
 
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }

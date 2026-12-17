@@ -3,25 +3,10 @@ import { logger } from '@/lib/logger'
 import { decryptLinkedInToken } from '@/lib/linkedin-token-crypto'
 import { createHash } from 'node:crypto'
 
-// ============================================================
-// LinkedIn Publisher - Publication fiable avec idempotence + retry
-//
-// Fonctionnalités:
-//   1. Idempotence: si proposal déjà publié, ne pas republier
-//   2. Retry avec backoff + jitter (3 tentatives)
-//   3. Vérification post-publication (statut incertain)
-//   4. Gestion des timeouts (AbortController)
-//   5. Marquage 'publishing' pendant la tentative
-//   6. Dead-letter: status='failed' après épuisement des retries
-//   7. X-Restli-Idempotency-Key: déduplication côté LinkedIn
-//   8. Persistance des erreurs (errorMessage + lastPublishAttemptAt)
-//   9. Retry du DB write après succès LinkedIn (anti-duplicate)
-//  10. Notification utilisateur en cas d'échec
-// ============================================================
-
+// A confirmed 429 may be retried. Never replay an ambiguous POST automatically.
 interface PublishParams {
-  accessToken?: string        // si fourni, utilisé tel quel
-  encryptedAccessToken?: string // si fourni, déchiffré avant utilisation
+  encryptedAccessToken: string
+  explicitAccountId?: string
   organizationId: string
   proposalId?: string
   content: string
@@ -78,9 +63,9 @@ async function retryDbWrite(
         data,
       })
       return true
-    } catch (err: any) {
+    } catch {
       logger.error({
-        proposalId, operation, attempt: i + 1, err: err.message,
+        proposalId, operation, attempt: i + 1,
       }, 'DB write failed after LinkedIn success, retrying...')
       if (i < DB_WRITE_RETRIES - 1) {
         await sleep(DB_WRITE_DELAY_MS * (i + 1))
@@ -123,23 +108,26 @@ async function notifyPublishFailure(
 export async function publishPostToLinkedIn(params: PublishParams): Promise<PublishResult> {
   const { proposalId, content, userId } = params
 
-  // Résoudre le token d'accès
-  let accessToken = params.accessToken
-  if (!accessToken && params.encryptedAccessToken) {
-    try {
-      accessToken = decryptLinkedInToken(params.encryptedAccessToken)
-    } catch (err: any) {
-      logger.error({ err: err.message, userId }, 'Failed to decrypt LinkedIn token')
-      return {
-        success: false,
-        error: 'Impossible de déchiffrer le token. Reconnectez votre compte.',
-        code: 'TOKEN_DECRYPT_FAILED',
-      }
-    }
+  // Both the scheduler and the HTTP endpoint must prove the same active identity.
+  const accounts = await db.linkedInAccount.findMany({
+    where: { userId, status: 'active', ...(params.explicitAccountId ? { id: params.explicitAccountId } : {}) },
+    take: 2,
+    select: { id: true, organizationId: true, accessToken: true, tokenExpiresAt: true, scopes: true },
+  })
+  const account = accounts[0]
+  if (accounts.length !== 1 || !account || account.organizationId !== params.organizationId ||
+      !/^urn:li:person:[A-Za-z0-9_-]+$/.test(account.organizationId) ||
+      !account.scopes?.split(/[\s,]+/).includes('w_member_social') ||
+      !account.tokenExpiresAt || account.tokenExpiresAt.getTime() <= Date.now() ||
+      !account.accessToken || account.accessToken !== params.encryptedAccessToken) {
+    return { success: false, code: 'ACCOUNT_DENIED', error: 'Sélectionnez un compte personnel autorisé et actif.' }
   }
 
-  if (!accessToken) {
-    return { success: false, error: 'Token d\\accès manquant', code: 'NO_TOKEN' }
+  let accessToken: string
+  try {
+    accessToken = decryptLinkedInToken(account.accessToken)
+  } catch {
+    return { success: false, code: 'TOKEN_DECRYPT_FAILED', error: 'Reconnectez votre compte LinkedIn.' }
   }
 
   // Validations
@@ -153,8 +141,11 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
   // ⭐ IDEMPOTENCE: vérifier si déjà publié
   if (proposalId) {
     const existing = await db.postProposal.findUnique({
-      where: { id: proposalId },
-      select: { id: true, status: true, linkedinPostId: true },
+      where: { id: proposalId, userId },
+      select: {
+        status: true, linkedinPostId: true, content: true, hashtags: true, updatedAt: true,
+        clientId: true, client: { select: { userId: true, active: true, linkedinAccountId: true } },
+      },
     })
 
     if (!existing) {
@@ -171,17 +162,26 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
       }
     }
 
-    // ⭐ Réservation: marquer comme 'publishing' (empêche les doubles publications concurrentes)
-    await db.postProposal.update({
-      where: { id: proposalId },
-      data: {
-        status: 'publishing',
-        lastPublishAttemptAt: new Date(),
-        errorMessage: null, // clear previous error
+    if (existing.clientId && (!existing.client?.active || existing.client.userId !== userId ||
+        existing.client.linkedinAccountId !== account.id)) {
+      return { success: false, code: 'ACCOUNT_DENIED', error: 'Compte non autorisé pour ce client.' }
+    }
+    const expected = existing.content + (existing.hashtags ? '\n\n' + existing.hashtags : '')
+    const conflict = { success: false, code: 'PUBLICATION_CONFLICT', error: 'Proposition modifiée ou indisponible.' }
+    if (expected !== content) return conflict
+    // Compare-and-set: concurrent approvals or edits cannot both claim this revision.
+    const claimed = await db.postProposal.updateMany({
+      where: {
+        id: proposalId, userId, status: 'approved', updatedAt: existing.updatedAt,
+        publishedAt: null, linkedinPostId: null,
+        ...(existing.clientId ? { client: { is: { userId, active: true, linkedinAccountId: account.id } } } : {}),
       },
+      data: { status: 'publishing', lastPublishAttemptAt: new Date(), errorMessage: null },
     })
+    if (claimed.count !== 1) return conflict
   }
 
+  // Correlation key only. No provider-side deduplication guarantee.
   // ⭐ Idempotency key for LinkedIn API (server-side deduplication)
   const idempotencyKey = getIdempotencyKey(proposalId, content, userId)
 
@@ -192,17 +192,12 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
 
   for (attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
-
       const linkedinRes = await fetch('https://api.linkedin.com/v2/ugcPosts', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
           'X-Restli-Protocol-Version': '2.0.0',
-          // ⭐ Idempotency key: LinkedIn dedupes posts with the same key
-          // This prevents duplicates if the DB write fails after LinkedIn accepts
           'X-Restli-Idempotency-Key': idempotencyKey,
         },
         body: JSON.stringify({
@@ -218,15 +213,15 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
             'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
           },
         }),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: 'error',
       })
 
-      clearTimeout(timeout)
 
       // ✅ Succès
       if (linkedinRes.ok) {
-        const linkedinData = await linkedinRes.json()
-        const linkedinPostId = linkedinData.id || null
+        const linkedinData = await linkedinRes.json().catch(() => null)
+        const linkedinPostId = linkedinData?.id || linkedinRes.headers.get('x-restli-id') || null
 
         // ⭐ Retry the DB write to prevent duplicate-on-DB-failure race
         if (proposalId) {
@@ -259,36 +254,27 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
         }
       }
 
-      // Erreurs non récupérables (ne pas retry)
-      const errText = await linkedinRes.text()
 
-      if (linkedinRes.status === 401 || linkedinRes.status === 403) {
+      if (linkedinRes.status === 403) {
+        lastError = 'Autorisation LinkedIn insuffisante.'
+        lastCode = 'ACCOUNT_DENIED'
+        break
+      }
+
+      if (linkedinRes.status === 401) {
         // Token invalide → marquer le compte
         lastError = 'Token LinkedIn invalide. Reconnectez votre compte.'
         lastCode = 'TOKEN_INVALID'
 
-        // Marquer la proposal comme failed avec erreur persistée
-        if (proposalId) {
-          await retryDbWrite(proposalId, {
-            status: 'failed',
-            errorMessage: lastError,
-          }, 'publish-failed-token')
-        }
-        break // ne pas retry
+        break
       }
 
       if (linkedinRes.status === 422) {
         // Contenu invalide → ne pas retry
-        lastError = `Contenu refusé par LinkedIn: ${errText.slice(0, 500)}`
+        lastError = 'Contenu refusé par LinkedIn'
         lastCode = 'CONTENT_REJECTED'
 
-        if (proposalId) {
-          await retryDbWrite(proposalId, {
-            status: 'failed',
-            errorMessage: lastError,
-          }, 'publish-failed-content')
-        }
-        break // ne pas retry
+        break
       }
 
       if (linkedinRes.status === 429) {
@@ -305,34 +291,12 @@ export async function publishPostToLinkedIn(params: PublishParams): Promise<Publ
         break
       }
 
-      // Erreurs récupérables (500, 502, 503, timeout) → retry
-      lastError = `Erreur LinkedIn API (${linkedinRes.status}): ${errText.slice(0, 500)}`
+      lastError = 'Erreur LinkedIn API (' + linkedinRes.status + ')'
       lastCode = 'LINKEDIN_API_ERROR'
-
-      if (attempt < MAX_RETRIES) {
-        const delay = BASE_DELAY_MS * attempt + jitter(1000)
-        logger.warn({ attempt, delayMs: delay, status: linkedinRes.status }, 'Retrying publish...')
-        await sleep(delay)
-        continue
-      }
-
       break
-    } catch (err: any) {
-      // Timeout ou erreur réseau → retry
-      if (err.name === 'AbortError') {
-        lastError = 'Timeout lors de la publication LinkedIn'
-        lastCode = 'TIMEOUT'
-      } else {
-        lastError = err.message ?? 'Erreur réseau'
-        lastCode = 'NETWORK_ERROR'
-      }
-
-      if (attempt < MAX_RETRIES) {
-        const delay = BASE_DELAY_MS * attempt + jitter(1000)
-        logger.warn({ attempt, delayMs: delay, err: lastError }, 'Network error, retrying...')
-        await sleep(delay)
-        continue
-      }
+    } catch {
+      lastError = 'Résultat LinkedIn incertain. Vérifiez le compte avant toute nouvelle tentative.'
+      lastCode = 'PUBLISH_UNCERTAIN'
       break
     }
   }

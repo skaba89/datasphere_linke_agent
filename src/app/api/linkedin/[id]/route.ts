@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server'
-import { encryptLinkedInToken } from '@/lib/linkedin-token-crypto'
 import { db } from '@/lib/db'
 import { getCurrentUserId } from '@/lib/auth'
 
 // ============================================================
 // PUT /api/linkedin/[id]
-// Met à jour un compte LinkedIn (réactiver, refresh token, etc.)
+// Seuls les champs de présentation sont modifiables depuis le navigateur.
 // ============================================================
 export async function PUT(
   request: Request,
@@ -34,34 +33,23 @@ export async function PUT(
       )
     }
 
-    const allowed: Record<string, any> = {}
-    const fields = [
-      'displayName', 'email', 'pictureUrl', 'headline',
-      'accessToken', 'refreshToken', 'tokenExpiresAt',
-      'scopes', 'status', 'lastSyncAt',
-    ]
-    for (const f of fields) {
-      if (body[f] !== undefined) {
-        allowed[f] =
-          f === 'tokenExpiresAt' || f === 'lastSyncAt'
-            ? body[f] ? new Date(body[f]) : null
-            : body[f]
-      }
+    const fields = ['displayName', 'email', 'pictureUrl', 'headline']
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        !Object.keys(body).length || Object.keys(body).some(k =>
+          !fields.includes(k) || (typeof body[k] !== 'string' && !(body[k] === null && k !== 'displayName'))
+        )) {
+      return NextResponse.json({ success: false, error: 'Champs de profil invalides' }, { status: 400 })
     }
-
-    if (typeof allowed.accessToken === 'string') allowed.accessToken = encryptLinkedInToken(allowed.accessToken)
-    if (typeof allowed.refreshToken === 'string') allowed.refreshToken = encryptLinkedInToken(allowed.refreshToken)
     const account = await db.linkedInAccount.update({
-      where: { id },
-      data: allowed,
+      where: { id, userId },
+      data: body,
     })
 
     const { accessToken: _a, refreshToken: _r, ...safe } = account as any
     return NextResponse.json({ success: true, data: safe })
-  } catch (error: any) {
-    console.error('[PUT /api/linkedin/[id]]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }
@@ -100,7 +88,7 @@ export async function DELETE(
     // Soft delete : status=disabled + on garde l'enregistrement
     // pour permettre la réactivation via POST upsert
     await db.linkedInAccount.update({
-      where: { id },
+      where: { id, userId },
       data: {
         status: 'disabled',
         accessToken: '', // Invalide le token côté DB
@@ -110,10 +98,9 @@ export async function DELETE(
     })
 
     return NextResponse.json({ success: true })
-  } catch (error: any) {
-    console.error('[DELETE /api/linkedin/[id]]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }

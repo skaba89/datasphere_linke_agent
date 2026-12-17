@@ -53,6 +53,10 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { proposalId, accountId, content: rawContent } = body
 
+    if ([proposalId, accountId].some(id => id !== undefined && (typeof id !== 'string' || !id.trim()))) {
+      return NextResponse.json({ success: false, error: 'Identifiant invalide' }, { status: 400 })
+    }
+
     // 1. Récupérer la proposal (si fournie)
     let proposal: any = null
     let text = rawContent as string | undefined
@@ -103,8 +107,8 @@ export async function POST(request: Request) {
 
     // 3. Vérifier l'expiration du token
     if (account.tokenExpiresAt && new Date(account.tokenExpiresAt) < new Date()) {
-      await db.linkedInAccount.update({
-        where: { id: account.id },
+      await db.linkedInAccount.updateMany({
+        where: { id: account.id, userId, updatedAt: account.updatedAt },
         data: { status: 'expired' },
       })
       return NextResponse.json(
@@ -121,6 +125,7 @@ export async function POST(request: Request) {
     const result = await publishPostToLinkedIn({
       encryptedAccessToken: account.accessToken,
       organizationId: account.organizationId,
+      explicitAccountId: accountId,
       proposalId: proposal?.id,
       content: text,
       userId,
@@ -129,13 +134,15 @@ export async function POST(request: Request) {
     if (!result.success) {
       // Si token invalide, marquer le compte
       if (result.code === 'TOKEN_INVALID') {
-        await db.linkedInAccount.update({
-          where: { id: account.id },
+        await db.linkedInAccount.updateMany({
+          where: { id: account.id, userId, updatedAt: account.updatedAt },
           data: { status: 'revoked' },
         })
       }
 
       const status = result.code === 'TOKEN_INVALID' ? 401
+        : result.code === 'ACCOUNT_DENIED' ? 403
+        : result.code === 'PUBLICATION_CONFLICT' ? 409
         : result.code === 'RATE_LIMITED' ? 429
         : result.code === 'LINKEDIN_API_ERROR' ? 502
         : 500
@@ -153,10 +160,9 @@ export async function POST(request: Request) {
         publishedAt: new Date().toISOString(),
       },
     })
-  } catch (error: any) {
-    console.error('[POST /api/linkedin/publish]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }

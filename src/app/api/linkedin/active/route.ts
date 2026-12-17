@@ -4,13 +4,6 @@ import { getCurrentUserId } from '@/lib/auth'
 
 // ============================================================
 // PUT /api/linkedin/active
-// Marque un compte LinkedIn comme "actif" (les autres passent
-// en "disabled" pour qu'au max 1 seul soit actif par user).
-//
-// En réalité, on garde tous les comptes "active" mais on introduit
-// un flag "primary" via les metadatas du user. Plus simple : on
-// désactive les autres et on active seulement celui sélectionné.
-//
 // Body: { accountId: string }
 // ============================================================
 export async function PUT(request: Request) {
@@ -24,44 +17,39 @@ export async function PUT(request: Request) {
     }
 
     const { accountId } = await request.json()
-    if (!accountId) {
+    if (typeof accountId !== 'string' || !accountId.trim()) {
       return NextResponse.json(
         { success: false, error: 'accountId requis' },
         { status: 400 }
       )
     }
 
-    // Vérifier que le compte appartient à l'user
-    const account = await db.linkedInAccount.findFirst({
-      where: { id: accountId, userId },
-    })
-    if (!account) {
-      return NextResponse.json(
-        { success: false, error: 'Compte introuvable' },
-        { status: 404 }
-      )
+    const selected = await db.$transaction(async tx => {
+      const changed = await tx.linkedInAccount.updateMany({
+        where: {
+          id: accountId, userId, status: { in: ['active', 'disabled'] },
+          accessToken: { startsWith: 'enc1.' }, tokenExpiresAt: { gt: new Date() },
+        },
+        data: { status: 'active' },
+      })
+      if (changed.count !== 1) return false
+      await tx.linkedInAccount.updateMany({
+        where: { userId, status: 'active', NOT: { id: accountId } },
+        data: { status: 'disabled' },
+      })
+      return true
+    }, { isolationLevel: 'Serializable' })
+    if (!selected) {
+      return NextResponse.json({ success: false, error: 'Compte indisponible. Reconnectez-vous.' }, { status: 404 })
     }
-
-    // Désactiver tous les autres comptes LinkedIn de l'user
-    await db.linkedInAccount.updateMany({
-      where: { userId, NOT: { id: accountId } },
-      data: { status: 'disabled' },
-    })
-
-    // Réactiver le compte sélectionné
-    await db.linkedInAccount.update({
-      where: { id: accountId },
-      data: { status: 'active', lastSyncAt: new Date() },
-    })
 
     return NextResponse.json({
       success: true,
       data: { activeAccountId: accountId },
     })
-  } catch (error: any) {
-    console.error('[PUT /api/linkedin/active]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
+      { success: false, error: 'Erreur serveur' },
       { status: 500 }
     )
   }
