@@ -27,7 +27,7 @@ export function useNotificationsStream() {
 
   useEffect(() => {
     // Only run in browser
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return
 
     let es: EventSource | null = null
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -83,13 +83,11 @@ export function useNotificationsStream() {
 
         es.onerror = () => {
           setConnected(false)
-          es?.close()
-          // Reconnect after 5s
-          reconnectTimer = setTimeout(connect, 5000)
+          // EventSource retries transient failures. A terminal refusal must stay closed.
+          if (es?.readyState === EventSource.CLOSED) setNotifications([])
         }
       } catch {
-        // EventSource not supported or other error
-        reconnectTimer = setTimeout(connect, 10000)
+        setConnected(false)
       }
     }
 
@@ -103,14 +101,16 @@ export function useNotificationsStream() {
 
   const markAsRead = useCallback(async (id: string) => {
     try {
-      await fetch(`/api/notifications/${id}`, { method: 'PATCH' })
+      const response = await fetch(`/api/notifications/${id}`, { method: 'PATCH' })
+      if (!response.ok) return
       setNotifications(prev => prev.filter(n => n.id !== id))
     } catch {}
   }, [])
 
   const markAllAsRead = useCallback(async () => {
     try {
-      await fetch('/api/notifications/read-all', { method: 'POST' })
+      const response = await fetch('/api/notifications/read-all', { method: 'POST' })
+      if (!response.ok) return
       setNotifications([])
     } catch {}
   }, [])

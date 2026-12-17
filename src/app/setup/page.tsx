@@ -10,11 +10,6 @@ import { toast } from 'sonner'
 
 interface HealthData {
   status: string
-  database: { status: string; migrations?: string; migrationError?: string }
-  envVars: Record<string, any>
-  integrations: Record<string, any>
-  responseTimeMs: number
-  uptime: string
 }
 
 function StatusIcon({ ok }: { ok: boolean }) {
@@ -89,26 +84,7 @@ export default function SetupPage() {
             {loading ? (
               <Loader2 className="h-6 w-6 animate-spin" />
             ) : health ? (
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.database?.status === 'ok'} />
-                  <span>Database : {health.database?.status}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.database?.migrations === 'OK'} />
-                  <span>Migrations : {health.database?.migrations}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.envVars?.DATABASE_URL} />
-                  <span>DATABASE_URL</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.envVars?.DATASPHERE_AUTH_SECRET} />
-                  <span>AUTH_SECRET</span>
-                </div>
-                <div>Response: {health.responseTimeMs}ms</div>
-                <div>Uptime: {health.uptime}</div>
-              </div>
+              <p>La disponibilité inclut la session, PostgreSQL et les migrations. Vérifiez séparément le parcours connecté.</p>
             ) : null}
           </CardContent>
         </Card>
@@ -132,7 +108,7 @@ export default function SetupPage() {
               <p>Ces variables sont automatiquement injectées par Render :</p>
               <ul className="list-disc pl-5 space-y-1 ml-2">
                 <li><code className="bg-slate-100 px-1 rounded">DATABASE_URL</code> : depuis PostgreSQL</li>
-                <li><code className="bg-slate-100 px-1 rounded">DATASPHERE_AUTH_SECRET</code> : auto-généré</li>
+                <li><code className="bg-slate-100 px-1 rounded">JWT_SECRET</code> : auto-généré</li>
                 <li><code className="bg-slate-100 px-1 rounded">NEXT_PUBLIC_APP_URL</code> : votre URL Render</li>
                 <li><code className="bg-slate-100 px-1 rounded">CRON_SECRET</code> : auto-généré</li>
               </ul>
@@ -152,7 +128,7 @@ export default function SetupPage() {
                   <Copy className="h-3 w-3" />
                 </Button>
               </div>
-              <p>Doit retourner <code className="bg-emerald-100 px-1 rounded">status: ok</code> avec <code className="bg-emerald-100 px-1 rounded">database.migrations: OK</code></p>
+              <p>Doit retourner <code className="bg-emerald-100 px-1 rounded">status: ok</code></p>
             </Step>
 
             <Step number={5} title="Configurer LinkedIn OAuth (optionnel)" optional>
@@ -193,33 +169,7 @@ export default function SetupPage() {
           </CardContent>
         </Card>
 
-        {health && (
-          <Card>
-            <CardHeader>
-              <CardTitle>🔧 Diagnostics détaillés</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              <div>
-                <p className="font-medium mb-2">Database</p>
-                <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
-                  {JSON.stringify(health.database, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <p className="font-medium mb-2">Env vars</p>
-                <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
-                  {JSON.stringify(health.envVars, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <p className="font-medium mb-2">Integrations</p>
-                <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
-                  {JSON.stringify(health.integrations, null, 2)}
-                </pre>
-              </div>
-            </CardContent>
-          </Card>
-        )}
+
 
         <div className="flex gap-3">
           <Link href="/" className="flex-1">

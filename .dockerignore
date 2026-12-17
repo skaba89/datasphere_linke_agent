@@ -18,3 +18,12 @@ prisma/*.db
 .github/
 docs/
 scripts/test-ai.mjs
+
+.env*
+*.pem
+*.key
+.npmrc
+.z-ai-config
+.sentryclirc
+coverage/
+*.log

@@ -14,8 +14,8 @@ export async function GET() {
     ])
 
     return NextResponse.json({ success: true, data: notifications, unreadCount })
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ success: false, error: 'Notifications indisponibles.' }, { status: 503 })
   }
 }
 
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     })
 
     return NextResponse.json({ success: true, data: notif }, { status: 201 })
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ success: false, error: 'Notifications indisponibles.' }, { status: 503 })
   }
 }

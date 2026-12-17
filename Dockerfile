@@ -1,4 +1,5 @@
-FROM node:20-alpine AS base
+FROM node:22-alpine AS base
+RUN apk add --no-cache libc6-compat openssl
 
 # ============================================================
 # DataSphere - Dockerfile production (Render)
@@ -10,12 +11,11 @@ FROM node:20-alpine AS base
 
 # ─── Stage 1: deps ───
 FROM base AS deps
-RUN apk add --no-cache libc6-compat openssl
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma/
-RUN npm install
+RUN npm ci
 
 # ─── Stage 2: builder ───
 FROM base AS builder
@@ -29,12 +29,7 @@ RUN npx prisma generate
 RUN npx next build --webpack
 RUN cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
 
-# ✅ Copier z-ai-web-dev-sdk dans standalone (import dynamique non détecté par Next.js)
-RUN cp -r node_modules/z-ai-web-dev-sdk .next/standalone/node_modules/z-ai-web-dev-sdk 2>/dev/null || true
-RUN mkdir -p .next/standalone/node_modules/z-ai-web-dev-sdk && cp -r node_modules/z-ai-web-dev-sdk/* .next/standalone/node_modules/z-ai-web-dev-sdk/ 2>/dev/null || true
-
-# ✅ Prune : retire les devDeps pour garder un node_modules de production propre
-RUN npm prune --production
+RUN npm prune --omit=dev --ignore-scripts
 
 # ─── Stage 3: runner (production runtime) ───
 FROM base AS runner
@@ -44,7 +39,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=10000
 ENV HOSTNAME="0.0.0.0"
 
-RUN apk add --no-cache openssl curl
+RUN apk add --no-cache curl
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 
@@ -62,10 +57,11 @@ COPY --from=builder /app/node_modules ./node_modules
 
 # package.json (requis par prisma)
 COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/scripts/diagnose-auth.mjs /app/scripts/check-auth-db.mjs ./scripts/
 
 # Script de démarrage
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/start.sh ./start.sh
-RUN chmod +x ./start.sh
+RUN sed -i 's/\r$//' ./start.sh && chmod +x ./start.sh
 
 # Dossier data writable
 RUN mkdir -p /app/data && chown nextjs:nodejs /app/data

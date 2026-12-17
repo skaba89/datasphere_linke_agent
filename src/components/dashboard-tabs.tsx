@@ -1,5 +1,7 @@
 'use client'
 
+import { EditorialWorkspace } from './editorial-workspace'
+
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -860,6 +862,16 @@ export function ProspectingTab() {
 // PIPELINE TAB - Vue funnel des prospects
 // ============================================================
 export function PipelineTab() {
+  return <>
+    <EditorialWorkspace crm />
+    <details className="mt-4">
+      <summary className="cursor-pointer text-sm font-medium">Mon pipeline personnel</summary>
+      <PersonalPipelineTab />
+    </details>
+  </>
+}
+
+function PersonalPipelineTab() {
   const [prospects, setProspects] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [draggingId, setDraggingId] = useState<string | null>(null)

@@ -1,19 +1,8 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Bell, Check, X } from 'lucide-react'
-
-interface Notification {
-  id: string
-  type: string
-  title: string
-  message: string
-  link: string | null
-  read: boolean
-  createdAt: string
-}
+import { Bell, Check } from 'lucide-react'
+import { watchInbox, type InboxNotification } from '@/lib/notification-polling'
 
 const TYPE_COLORS: Record<string, string> = {
   info: 'bg-blue-100 text-blue-600',
@@ -26,30 +15,28 @@ const TYPE_COLORS: Record<string, string> = {
   ai: 'bg-pink-100 text-pink-600',
 }
 
-export function NotificationBell() {
-  const [open, setOpen] = useState(false)
-  const [notifications, setNotifications] = useState<Notification[]>([])
+export function useNotificationInbox(userId?: string) {
+  const [notifications, setNotifications] = useState<InboxNotification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-
-  const load = async () => {
-    try {
-      const res = await fetch('/api/notifications')
-      const data = await res.json()
-      if (data.success) {
-        setNotifications(data.data)
-        setUnreadCount(data.unreadCount || 0)
-      }
-    } catch {}
-  }
+  const [expiredUser, setExpiredUser] = useState<string>()
+  const expired = !!userId && userId === expiredUser
 
   useEffect(() => {
-    load()
-    // Poll toutes les 30s
-    const interval = setInterval(load, 30000)
-    return () => clearInterval(interval)
-  }, [])
+    setNotifications([])
+    setUnreadCount(0)
+    if (!userId || expired) return
+    return watchInbox((items, count) => {
+      setNotifications(items)
+      setUnreadCount(count)
+    }, () => setExpiredUser(userId))
+  }, [userId, expired])
+  return { notifications, setNotifications, unreadCount, setUnreadCount, expired, expire: () => setExpiredUser(userId) }
+}
+
+export function NotificationBell({ inbox }: { inbox: ReturnType<typeof useNotificationInbox> }) {
+  const { notifications, setNotifications, unreadCount, setUnreadCount, expired, expire } = inbox
+  const [open, setOpen] = useState(false)
+  const dropdownRef = useRef<HTMLDivElement>(null)
 
   // Fermer au clic extérieur
   useEffect(() => {
@@ -64,7 +51,9 @@ export function NotificationBell() {
 
   const handleMarkAsRead = async (id: string, link: string | null) => {
     try {
-      await fetch(`/api/notifications/${id}`, { method: 'PATCH' })
+      const res = await fetch(`/api/notifications/${id}`, { method: 'PATCH' })
+      if (res.status === 401 || res.status === 403) expire()
+      if (!res.ok) return
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n))
       setUnreadCount(prev => Math.max(0, prev - 1))
       if (link) window.location.href = link
@@ -73,7 +62,9 @@ export function NotificationBell() {
 
   const handleMarkAllAsRead = async () => {
     try {
-      await fetch('/api/notifications/read-all', { method: 'POST' })
+      const res = await fetch('/api/notifications/read-all', { method: 'POST' })
+      if (res.status === 401 || res.status === 403) expire()
+      if (!res.ok) return
       setNotifications(prev => prev.map(n => ({ ...n, read: true })))
       setUnreadCount(0)
     } catch {}
@@ -109,8 +100,8 @@ export function NotificationBell() {
           </div>
 
           <div className="overflow-y-auto flex-1">
-            {loading ? (
-              <p className="p-4 text-center text-sm text-slate-400">Chargement...</p>
+            {expired ? (
+              <a className="block p-4 text-sm underline" href="/login">Session expirée. Se reconnecter</a>
             ) : notifications.length === 0 ? (
               <p className="p-4 text-center text-sm text-slate-400">Aucune notification</p>
             ) : (

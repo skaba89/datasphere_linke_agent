@@ -5,7 +5,7 @@
 ## Stack
 
 - **Next.js 16** (App Router, output: standalone, webpack)
-- **Prisma 6** + SQLite (dev) / PostgreSQL (prod)
+- **Prisma 6** + PostgreSQL
 - **Tailwind CSS 4** + **shadcn/ui**
 - **Render** (Docker, port 10000)
 - Auth par cookie signé (HMAC-SHA256) — extensible vers next-auth
@@ -14,11 +14,11 @@
 
 ```bash
 # 1. Installer
-npm install
+npm ci
 cp .env.example .env
 
 # 2. Base de données
-npx prisma db push
+npx prisma migrate deploy
 
 # 3. Build & start
 npm run build
@@ -30,8 +30,8 @@ npm start
 
 | Variable | Requis | Description |
 |---|---|---|
-| `DATABASE_URL` | ✅ | SQLite (`file:./dev.sqlite`) ou PostgreSQL |
-| `DATASPHERE_AUTH_SECRET` | ✅ | Secret pour signer les cookies (32+ char) |
+| `DATABASE_URL` | ✅ | PostgreSQL |
+| `JWT_SECRET` | ✅ | Secret de session (32 caractères minimum). `DATASPHERE_AUTH_SECRET` reste un secours historique. |
 | `PORT` | ✅ | `10000` sur Render |
 | `DEMO_MODE` | ⚪ | `true` = simule les appels LinkedIn |
 | `LINKEDIN_CLIENT_ID` | ⚪ | Pour OAuth LinkedIn réel |
@@ -106,3 +106,7 @@ Voir `docs/E2E_TESTS.md` pour la checklist complète (16 tests validés).
 - [ ] Configurer next-auth (Credentials + Google/GitHub)
 - [ ] Tests automatisés (Playwright)
 - [ ] Monitoring (Sentry + Render metrics)
+
+## Commentaires et CRM par équipe
+
+Voir [la recette isolée et les variables](docs/recette-editoriale.md).

@@ -31,7 +31,7 @@ import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/s
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { LinkedInAccountSwitcher } from '@/components/linkedin-account-switcher'
-import { NotificationBell } from '@/components/notification-bell'
+import { NotificationBell, useNotificationInbox } from '@/components/notification-bell'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { LanguageToggle } from '@/components/language-toggle'
 import { AgencyDashboard } from '@/components/agency-dashboard'
@@ -118,6 +118,8 @@ export default function Home() {
   const [saving, setSaving] = useState(false)
   const [proposalFilter, setProposalFilter] = useState('all')
   const [user, setUser] = useState<CurrentUser | null>(null)
+  const inbox = useNotificationInbox(user?.id)
+  const [authUnavailable, setAuthUnavailable] = useState(false)
   const [authChecked, setAuthChecked] = useState(false)
   const [linkedinConnected, setLinkedinConnected] = useState(false)
   const [linkedinName, setLinkedinName] = useState<string | null>(null)
@@ -132,9 +134,14 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false
     fetch('/api/auth/me')
-      .then(r => r.json())
+      .then(r => {
+        if (r.status === 401) return { success: true, data: null }
+        if (!r.ok) throw new Error()
+        return r.json()
+      })
       .then(d => {
         if (cancelled) return
+        if (!d.success) throw new Error()
         if (d.success && d.data) {
           setUser(d.data)
           // Vérifier le statut LinkedIn en parallèle
@@ -168,7 +175,7 @@ export default function Home() {
         }
       })
       .catch(() => {
-        if (!cancelled) window.location.href = '/login'
+        if (!cancelled) setAuthUnavailable(true)
       })
       .finally(() => { if (!cancelled) setAuthChecked(true) })
     return () => { cancelled = true }
@@ -304,6 +311,12 @@ export default function Home() {
   // ============================================================
   // LOADING STATE (pendant la vérification d'auth)
   // ============================================================
+  if (authUnavailable) {
+    return <main className="grid min-h-screen place-content-center gap-4 p-6 text-center">
+      <p role="alert">Impossible de vérifier votre session pour le moment.</p>
+      <Button onClick={() => window.location.reload()}>Réessayer</Button>
+    </main>
+  }
   if (!authChecked || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -417,7 +430,7 @@ export default function Home() {
             )}
             <ThemeToggle />
             <LanguageToggle />
-            <NotificationBell />
+            <NotificationBell inbox={inbox} />
           </div>
         </div>
 
@@ -441,7 +454,7 @@ export default function Home() {
           <div className="flex items-center gap-2">
             <ThemeToggle />
             <LanguageToggle />
-            <NotificationBell />
+            <NotificationBell inbox={inbox} />
             <a href="/settings" className="p-2 rounded-lg hover:bg-slate-100 transition-colors">
               <Settings className="h-5 w-5 text-slate-600" />
             </a>

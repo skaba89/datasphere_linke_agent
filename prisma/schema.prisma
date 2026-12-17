@@ -129,7 +129,7 @@ model Client {
 
 model Prospect {
   id          String   @id @default(cuid())
-  userId      String
+  userId      String?
   name        String
   linkedinUrl String?
   email       String?
@@ -145,7 +145,7 @@ model Prospect {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages    CrmMessage[]
   revenueAttributions RevenueAttribution[] @relation("ProspectRevenue")
   agentTasks  AgentTask[]
@@ -154,6 +154,16 @@ model Prospect {
   @@index([stage])
   @@index([userId, score])
   @@index([company])
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId String?
+  voice String?
+  origin String?
+  qualification Json?
+  contactKey String?
+  @@index([teamId, voice, createdAt])
+  @@unique([teamId, voice, email])
+  @@unique([teamId, voice, linkedinUrl])
+  @@unique([teamId, voice, contactKey])
 }
 
 model CrmSequence {
@@ -201,7 +211,7 @@ model CrmMessage {
 
 model CommentReply {
   id            String   @id @default(cuid())
-  userId        String
+  userId        String?
   postProposalId String?  // post concerné (si dans notre DB)
   linkedinPostId String?  // URN du post LinkedIn
   commenterName String
@@ -213,11 +223,19 @@ model CommentReply {
   createdAt     DateTime @default(now())
   repliedAt     DateTime?
 
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([status])
   @@index([createdAt])
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId String?
+  voice String?
+  sourceUrl String?
+  citations Json?
+  warning String?
+  revision Int @default(0)
+  @@index([teamId, voice, createdAt])
 }
 
 model AutomationLog {
@@ -325,6 +343,9 @@ model Payout {
 // ============================================================
 
 model Team {
+  replies CommentReply[]
+  documents AgentMemory[]
+  leads Prospect[]
   id          String   @id @default(cuid())
   name        String
   ownerId     String
@@ -430,17 +451,23 @@ model AgentTask {
 
 model AgentMemory {
   id        String   @id @default(cuid())
-  userId    String
+  userId    String?
   key       String
   value     String
   category  String   @default("general") // general | preference | fact | goal
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User     @relation("UserAgentMemory", fields: [userId], references: [id], onDelete: Cascade)
+  user      User?     @relation("UserAgentMemory", fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, key])
   @@index([userId])
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId String?
+  voice String?
+  approvedAt DateTime?
+  documentTitle String?
+  @@index([teamId, voice, approvedAt])
 }
 
 // ============================================================
@@ -627,6 +654,13 @@ model PostProposal {
   publishedAt    DateTime?
   errorMessage   String? // last error message when publish fails
   lastPublishAttemptAt DateTime? // timestamp of the last publish attempt
+  // Already created by 20261101400000_add_analytics_improvements
+  likes          Int      @default(0)
+  commentsCount  Int      @default(0) @map("comments_count")
+  shares         Int      @default(0)
+  views          Int      @default(0)
+  clicks         Int      @default(0)
+  lastSyncedAt   DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -639,6 +673,7 @@ model PostProposal {
   @@index([createdAt])
   @@index([scheduledFor])
   @@index([status, updatedAt])
+  @@index([status, linkedinPostId, lastSyncedAt], map: "PostProposal_sync_idx")
 }
 
 model EngagementMetric {

@@ -118,23 +118,17 @@ test.describe('Phase 6 — Pagination cursor-based + SSE + Cache headers', () =>
     expect(res.status()).toBe(401)
   })
 
-  test('notifications/stream: returns text/event-stream content-type with auth', async ({ request }) => {
-    // SSE streams stay open indefinitely — we use a timeout via AbortController
-    // and just verify the response headers, not the body.
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 3000)
+  test('notifications/stream: returns text/event-stream content-type with auth', async ({ baseURL }) => {
+    const res = await fetch(new URL('/api/notifications/stream', baseURL), {
+      headers: { Cookie: cookies },
+      signal: AbortSignal.timeout(5000),
+    })
     try {
-      await request.get('/api/notifications/stream', {
-        headers: { Cookie: cookies },
-        signal: controller.signal,
-      })
-    } catch {
-      // Expected: abort after 3s
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('text/event-stream')
+    } finally {
+      await res.body?.cancel()
     }
-    clearTimeout(timeout)
-    // If we reach here without error, the stream opened correctly.
-    // The abort is expected behavior for SSE in tests.
-    expect(true).toBe(true)
   })
 
   // ------------------------------------------------------------

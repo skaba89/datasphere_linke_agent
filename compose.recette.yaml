@@ -1,0 +1,44 @@
+name: linke-qa-editorial
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: linke_qa
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: ${QA_DB_PASSWORD:?random hex required}
+    volumes:
+      - qa_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "qa", "-d", "linke_qa"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  fixture:
+    image: node:22-alpine
+    command: ["node", "/qa.mjs"]
+    volumes:
+      - ./tests/recette/provider.mjs:/qa.mjs:ro
+  app:
+    build: .
+    ports: ["127.0.0.1:18087:10000"]
+    environment:
+      DATABASE_URL: postgresql://qa:${QA_DB_PASSWORD:?required}@db:5432/linke_qa
+      JWT_SECRET: ${QA_SESSION:?random hex required}
+      SEKOUNA_USER_ID: qa-owner
+      DSIG_TEAM_IDS: qa-a,qa-b
+      GLM_API_KEY: fixture-only
+      GLM_API_URL: http://fixture:8080/chat/completions
+    depends_on:
+      db:
+        condition: service_healthy
+      fixture:
+        condition: service_started
+    volumes:
+      - ./tests/recette/smoke.mjs:/app/smoke.mjs:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:10000/api/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+volumes:
+  qa_data:

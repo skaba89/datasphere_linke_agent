@@ -6,12 +6,12 @@
 #   - Pas de cron jobs (utilisez cron-job.org, voir docs/DEPLOYMENT.md)
 #   - 750h/mois de runtime
 #   - Spin down après 15 min d'inactivité (cold start ~30s)
-#   - PostgreSQL free expire après 90 jours
+#   - PostgreSQL free
 #   - Pas de SSH (debug via logs + /api/health uniquement)
 #
 # Services créés :
 #   - 1 web service (Docker, port 10000)
-#   - 1 PostgreSQL (free tier, 1GB, expire après 90j)
+#   - 1 PostgreSQL (free tier, 1GB)
 # ============================================================
 
 services:
@@ -54,7 +54,7 @@ services:
         sync: false
 
       # ─── AI Providers (au moins un requis pour la génération de posts) ───
-      # Priorité : GEMINI > GLM > GROQ > OPENROUTER > z-ai-sdk (fallback)
+      # Priorité ZAI > GEMINI > GLM > GROQ > OPENROUTER. Voir docs/recette-editoriale.md pour les identités.
       - key: GEMINI_API_KEY
         sync: false
       - key: GLM_API_KEY
@@ -114,7 +114,7 @@ services:
 
 # ============================================================
 # Base de données PostgreSQL managée
-# ⚠️ Free tier : expire après 90 jours (voir docs/DEPLOYMENT.md)
+# ⚠️ Free tier : (voir docs/DEPLOYMENT.md)
 # ============================================================
 databases:
   - name: datasphere-db

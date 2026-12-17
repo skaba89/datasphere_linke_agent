@@ -1,5 +1,7 @@
 'use client'
 
+import { EditorialWorkspace } from './editorial-workspace'
+
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { toast } from 'sonner'
 import {
   MessageSquare, Plus, Check, X, Edit, Send, Loader2, Sparkles,
-  ThumbsUp, ThumbsDown, Meh, RefreshCw, Bot
+  ThumbsUp, ThumbsDown, Meh, RefreshCw
 } from 'lucide-react'
 
 interface CommentReply {
@@ -34,6 +36,16 @@ const sentimentConfig: Record<string, { icon: any; color: string; label: string 
 }
 
 export function CommentsTab() {
+  return <>
+    <EditorialWorkspace />
+    <details className="mt-4">
+      <summary className="cursor-pointer text-sm font-medium">Mes anciens commentaires personnels</summary>
+      <PersonalCommentsTab />
+    </details>
+  </>
+}
+
+function PersonalCommentsTab() {
   const [comments, setComments] = useState<CommentReply[]>([])
   const [loading, setLoading] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
@@ -41,7 +53,6 @@ export function CommentsTab() {
   const [submitting, setSubmitting] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
-  const [runningAutomation, setRunningAutomation] = useState(false)
 
   const load = () => {
     fetch('/api/comments').then(r => r.json()).then(d => { if (d.success) setComments(d.data) }).finally(() => setLoading(false))
@@ -91,25 +102,6 @@ export function CommentsTab() {
     } catch (e: any) { toast.error(e.message) }
   }
 
-  const handleRunAutomation = async () => {
-    setRunningAutomation(true)
-    try {
-      const res = await fetch('/api/automation/run', { method: 'POST' })
-      const d = await res.json()
-      if (!d.success) throw new Error(d.error)
-      // Check if nothing was processed
-      const hasComments = d.data.comments && !d.data.comments.includes('0 réponses')
-      const hasSequences = d.data.sequences && !d.data.sequences.includes('0 messages')
-      if (!hasComments && !hasSequences) {
-        toast.info('Rien à automatiser pour le moment. Créez des commentaires ou des séquences CRM pour utiliser cette fonction.')
-      } else {
-        toast.success(d.data.comments + ' · ' + d.data.sequences)
-      }
-      load()
-    } catch (e: any) { toast.error(e.message) }
-    finally { setRunningAutomation(false) }
-  }
-
   const statusBadge = (status: string) => {
     const config: Record<string, { label: string; variant: any }> = {
       pending: { label: 'En attente', variant: 'outline' },
@@ -135,10 +127,6 @@ export function CommentsTab() {
           <p className="text-slate-500 mt-1">L'IA génère des réponses humaines à vos commentaires LinkedIn</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={handleRunAutomation} disabled={runningAutomation}>
-            {runningAutomation ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Bot className="h-4 w-4 mr-2" />}
-            Automatiser
-          </Button>
           <Button onClick={() => setShowAdd(!showAdd)}>
             <Plus className="h-4 w-4 mr-2" />Commentaire
           </Button>

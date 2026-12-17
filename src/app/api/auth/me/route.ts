@@ -45,11 +45,10 @@ export async function GET() {
       success: true,
       data: { ...user, trialActive },
     })
-  } catch (error: any) {
-    console.error('[GET /api/auth/me]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
-      { status: 500 }
+      { success: false, error: 'Profil indisponible.' },
+      { status: 503 }
     )
   }
 }
@@ -94,11 +93,10 @@ export async function PATCH(request: Request) {
       success: true,
       data: { ...updated, trialActive },
     })
-  } catch (error: any) {
-    console.error('[PATCH /api/auth/me]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
-      { status: 500 }
+      { success: false, error: 'Profil indisponible.' },
+      { status: 503 }
     )
   }
 }

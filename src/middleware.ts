@@ -7,10 +7,9 @@ import type { NextRequest } from 'next/server'
 // ⚠️ Le middleware tourne dans l'Edge Runtime (Web Crypto API)
 //
 // Cookie format v2: v2.{userId}.{expires}.{base64url-signature}
-// Cookie format v1 (legacy): {userId}.{hex-signature}
 // ============================================================
 
-const SECRET = process.env.JWT_SECRET || process.env.DATASPHERE_AUTH_SECRET || 'dev-insecure-secret-change-me'
+const SECRET = process.env.JWT_SECRET || process.env.DATASPHERE_AUTH_SECRET || ''
 
 async function sign(payload: string): Promise<string> {
   const enc = new TextEncoder()
@@ -26,7 +25,7 @@ async function sign(payload: string): Promise<string> {
 }
 
 async function verifySession(cookieValue: string | undefined): Promise<boolean> {
-  if (!cookieValue) return false
+  if (SECRET.length < 32 || !cookieValue) return false
 
   const parts = cookieValue.split('.')
 
@@ -50,25 +49,13 @@ async function verifySession(cookieValue: string | undefined): Promise<boolean> 
     return diff === 0
   }
 
-  // Format v1 (legacy): {userId}.{hex-signature}
-  if (parts.length === 2) {
-    const [userId, sig] = parts
-    if (!userId || !sig) return false
-    const expected = await sign(userId)
-    if (expected.length !== sig.length) return false
-    let diff = 0
-    for (let i = 0; i < expected.length; i++) {
-      diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
-    }
-    return diff === 0
-  }
-
   return false
 }
 
 // Routes accessibles sans connexion
 const PUBLIC_PATHS = [
   '/',
+  '/sw.js',
   '/login',
   '/register',
   '/pricing',

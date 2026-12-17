@@ -7,7 +7,7 @@ const AI_KEYS = [
 ] as const
 
 describe('AI provider production configuration', () => {
-  afterEach(() => vi.unstubAllEnvs())
+  afterEach(() => { vi.unstubAllEnvs() })
 
   it('does not claim the sandbox SDK is available by default in production', () => {
     vi.stubEnv('NODE_ENV', 'production')

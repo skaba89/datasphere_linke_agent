@@ -17,7 +17,8 @@ const TWO_FACTOR_TTL_MS = 5 * 60 * 1000 // 5 min
 export function generate2FAPendingToken(userId: string): string {
   const nonce = randomBytes(24).toString('hex')
   const payload = `2fa.${userId}.${nonce}`
-  const secret = process.env.JWT_SECRET || 'dev-insecure-secret-change-me-must-be-32-chars'
+  const secret = process.env.JWT_SECRET || process.env.DATASPHERE_AUTH_SECRET
+  if (!secret || secret.length < 32) throw new Error('Invalid session configuration')
   const sig = createHmac('sha256', secret).update(payload).digest('base64url')
   const token = `${payload}.${sig}`
   twoFactorPending.set(token, { userId, expiresAt: Date.now() + TWO_FACTOR_TTL_MS })

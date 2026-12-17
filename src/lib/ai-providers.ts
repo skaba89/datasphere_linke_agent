@@ -1,16 +1,7 @@
 // ============================================================
 // Multi-AI Provider - Support de plusieurs LLMs
 //
-// Providers supportés (par ordre de priorité) :
-//   1. GEMINI_API_KEY    → Google Gemini
-//   2. GLM_API_KEY       → Z.ai GLM (glm-4-flash, via open.bigmodel.cn)
-//   3. GROQ_API_KEY      → Groq (llama-3.1-70b-versatile)
-//   4. OPENROUTER_API_KEY → OpenRouter (multi-modèles)
-//   5. ZAI_API_KEY       → Z.ai (chat.z.ai, natif HTTP, toujours dispo en fallback)
-//
-// ⭐ Fallback chain : si un provider échoue, le suivant est essayé.
-//   Le provider Z.ai (chat.z.ai) est toujours essayé en dernier recours.
-//
+// Priorité ZAI, Gemini, GLM, Groq, OpenRouter. SDK sur activation hors production.
 // Usage :
 //   import { generateChat } from '@/lib/ai-providers'
 //   const reply = await generateChat({ system, user })
@@ -70,7 +61,8 @@ async function findAvailableGeminiModel(apiKey: string): Promise<string | null> 
   // 1. D'abord essayer l'API ListModels pour trouver un modèle valide
   try {
     const listRes = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`
+      'https://generativelanguage.googleapis.com/v1beta/models',
+      { headers: { 'x-goog-api-key': apiKey } }
     )
     if (listRes.ok) {
       const listData = await listRes.json()
@@ -92,11 +84,9 @@ async function findAvailableGeminiModel(apiKey: string): Promise<string | null> 
         cachedGeminiModel = anyModel.name.replace('models/', '')
         return cachedGeminiModel
       }
-    } else {
-      console.error('[Gemini] ListModels API returned:', listRes.status, await listRes.text().catch(() => ''))
     }
-  } catch (err) {
-    console.error('[Gemini] ListModels fetch error:', err)
+  } catch {
+    // Retry using known models without recording the response.
   }
 
   // 2. Fallback : essayer des noms de modèles connus (mis à jour 2025)
@@ -117,10 +107,10 @@ async function findAvailableGeminiModel(apiKey: string): Promise<string | null> 
   for (const model of fallbackModels) {
     try {
       const testRes = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
             generationConfig: { maxOutputTokens: 5 },
@@ -129,7 +119,7 @@ async function findAvailableGeminiModel(apiKey: string): Promise<string | null> 
       )
       if (testRes.ok) {
         cachedGeminiModel = model
-        console.warn('[Gemini] Found working model:', model)
+
         return model
       }
     } catch {}
@@ -243,12 +233,10 @@ async function discoverGLMModels(apiKey: string, apiUrl: string): Promise<string
           if (id && typeof id === 'string') models.push(id)
         }
       }
-      console.warn(`[GLM] ListModels trouvé ${models.length} modèles: ${models.slice(0, 10).join(', ')}`)
-    } else {
-      console.warn(`[GLM] ListModels échec: ${res.status}`)
+
     }
-  } catch (err) {
-    console.warn(`[GLM] ListModels erreur:`, (err as Error).message)
+  } catch {
+    // Retry using known models without recording the response.
   }
 
   // 2. Ajouter des modèles connus en fallback
@@ -302,12 +290,11 @@ async function callGLM(params: ChatParams): Promise<ChatResult> {
           continue
         }
         cachedGLMModel = model // Cache le modèle qui marche
-        console.warn(`[GLM] OK model=${model}`)
+
         return { content, provider: 'glm' }
       }
       const err = await res.text()
       lastErr = `${res.status}: ${err.slice(0, 200)}`
-      console.warn(`[GLM] model=${model} → ${res.status}`)
     } catch (err: any) {
       lastErr = err.message
     }
@@ -355,12 +342,11 @@ async function callGroq(params: ChatParams): Promise<ChatResult> {
           lastErr = 'réponse vide'
           continue
         }
-        console.warn(`[Groq] OK model=${model}`)
+
         return { content, provider: 'groq' }
       }
       const err = await res.text()
       lastErr = `${res.status}: ${err.slice(0, 200)}`
-      console.warn(`[Groq] model=${model} → ${res.status}`)
     } catch (err: any) {
       lastErr = err.message
     }
@@ -377,6 +363,8 @@ async function callGroq(params: ChatParams): Promise<ChatResult> {
 export function getOpenRouterModel(): string {
   return process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free'
 }
+
+class ProviderNotice extends Error {}
 
 async function callOpenRouter(params: ChatParams): Promise<ChatResult> {
   const apiKey = process.env.OPENROUTER_API_KEY!
@@ -402,30 +390,19 @@ async function callOpenRouter(params: ChatParams): Promise<ChatResult> {
   })
 
   if (!res.ok) {
-    // Only expose a short, non-sensitive provider message. In particular,
-    // never include request headers or API keys in an API error.
-    let providerMessage = ''
-    try {
-      const data = await res.json()
-      if (typeof data?.error?.message === 'string') {
-        providerMessage = data.error.message.slice(0, 240)
-      }
-    } catch {
-      providerMessage = 'Réponse du fournisseur non lisible.'
-    }
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`OpenRouter (HTTP ${res.status}) : clé API invalide ou accès refusé.`)
+      throw new ProviderNotice(`OpenRouter (HTTP ${res.status}) : clé API invalide ou accès refusé.`)
     }
     if (res.status === 402) {
-      throw new Error('OpenRouter (HTTP 402) : crédits insuffisants ou accès au modèle non autorisé.')
+      throw new ProviderNotice('OpenRouter (HTTP 402) : crédits insuffisants ou accès au modèle non autorisé.')
     }
     if (res.status === 429) {
-      throw new Error('OpenRouter (HTTP 429) : limite de requêtes atteinte. Réessayez plus tard.')
+      throw new ProviderNotice('OpenRouter (HTTP 429) : limite de requêtes atteinte. Réessayez plus tard.')
     }
     if (res.status === 404) {
-      throw new Error(`OpenRouter (HTTP 404) : modèle ${model} indisponible. Vérifiez OPENROUTER_MODEL ou utilisez openrouter/free.`)
+      throw new ProviderNotice(`OpenRouter (HTTP 404) : modèle ${model} indisponible. Vérifiez OPENROUTER_MODEL ou utilisez openrouter/free.`)
     }
-    throw new Error(`OpenRouter (HTTP ${res.status}, modèle ${model}) : ${providerMessage || 'échec du fournisseur.'}`)
+    throw new Error('OpenRouter indisponible')
   }
 
   const data = await res.json()
@@ -433,7 +410,7 @@ async function callOpenRouter(params: ChatParams): Promise<ChatResult> {
   if (typeof content !== 'string' || !content.trim()) {
     throw new Error(`OpenRouter : réponse vide pour le modèle ${model}.`)
   }
-  console.warn(`[OpenRouter] OK model=${model}`)
+
   return { content, provider: 'openrouter' }
 }
 
@@ -483,13 +460,12 @@ async function callZAI(params: ChatParams): Promise<ChatResult> {
           continue
         }
         cachedGLMModel = model
-        console.warn(`[Z.ai] OK via ${apiUrl} model=${model}`)
+
         return { content, provider: 'zai' }
       }
 
       const errText = await res.text()
       lastErr = `${res.status}: ${errText.slice(0, 300)}`
-      console.warn(`[Z.ai] ${apiUrl} model=${model} → ${res.status}`)
     } catch (err: any) {
       lastErr = err.message
     }
@@ -515,7 +491,7 @@ async function callZAISdk(params: ChatParams): Promise<ChatResult> {
   })
   const content = completion.choices?.[0]?.message?.content || ''
   if (!content) throw new Error('z-ai-sdk: réponse vide')
-  console.warn('[z-ai-sdk] OK (fallback sans clé API)')
+
   return { content, provider: 'z-ai-sdk' }
 }
 
@@ -551,20 +527,16 @@ export async function generateChat(params: ChatParams): Promise<ChatResult> {
   }
 
   // Essayer chaque provider en séquence jusqu'à ce qu'un réussisse
-  let lastError: Error | null = null
-  for (const { name, fn } of providers) {
+  let notice: ProviderNotice | undefined
+  for (const { fn } of providers) {
     try {
-      const result = await fn(params)
-      return result
-    } catch (err: any) {
-      console.error(`[AI] Provider "${name}" failed:`, err.message)
-      lastError = err
-      // Continuer vers le prochain provider
+      return await fn(params)
+    } catch (error) {
+      if (error instanceof ProviderNotice) notice = error
+      // Never log provider payloads, errors, prompts or URLs.
     }
   }
-
-  // Tous les providers ont échoué
-  throw new Error(`Les fournisseurs IA configurés ont échoué. Vérifiez les clés, les quotas et les modèles sur le serveur. Dernière erreur: ${lastError?.message || 'inconnue'}`)
+  throw notice ?? new Error('Fournisseurs IA indisponibles')
 }
 
 // ============================================================

@@ -55,7 +55,13 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = email.toLowerCase().trim()
-    const user = await db.user.findUnique({ where: { email: normalizedEmail } })
+    const user = await db.user.findUnique({
+      where: { email: normalizedEmail },
+      select: {
+        id: true, email: true, name: true, passwordHash: true,
+        plan: true, trialEndsAt: true, twoFactorEnabled: true, twoFactorSecret: true,
+      },
+    })
     const INVALID = 'Identifiants invalides'
 
     if (!user || !user.passwordHash) {
@@ -72,7 +78,10 @@ export async function POST(request: Request) {
     clearAttempts(ip)
 
     // ⭐ P0 FIX: Check 2FA before setting session cookie
-    if (user.twoFactorEnabled && user.twoFactorSecret) {
+    if (user.twoFactorEnabled) {
+      if (!user.twoFactorSecret) {
+        return NextResponse.json({ success: false, error: 'Connexion indisponible.' }, { status: 503 })
+      }
       const { generate2FAPendingToken } = await import('@/lib/two-factor-pending')
       const pendingToken = generate2FAPendingToken(user.id)
       return NextResponse.json({
@@ -96,8 +105,7 @@ export async function POST(request: Request) {
         trialEndsAt: user.trialEndsAt,
       },
     })
-  } catch (error: any) {
-    console.error('[POST /api/auth/login]', error)
-    return NextResponse.json({ success: false, error: error.message ?? 'Erreur serveur' }, { status: 500 })
+  } catch {
+    return NextResponse.json({ success: false, error: 'Connexion indisponible.' }, { status: 503 })
   }
 }

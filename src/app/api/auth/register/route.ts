@@ -56,7 +56,9 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = email.toLowerCase().trim()
-    const existing = await db.user.findUnique({ where: { email: normalizedEmail } })
+    const existing = await db.user.findUnique({
+      where: { email: normalizedEmail }, select: { id: true },
+    })
     if (existing) {
       return NextResponse.json(
         { success: false, error: 'Cet email est déjà utilisé' },
@@ -79,6 +81,7 @@ export async function POST(request: Request) {
         plan: 'pro',
         trialEndsAt,
       },
+      select: { id: true, email: true, name: true, plan: true, trialEndsAt: true },
     })
 
     await setSessionCookie(user.id)
@@ -88,14 +91,14 @@ export async function POST(request: Request) {
 
     // ✅ Traite le referral code si fourni (lien d'affiliation)
     if (referralCode && typeof referralCode === 'string') {
-      processReferralOnSignup(user.id, referralCode.toUpperCase().trim()).catch((err) =>
-        console.warn('[Register] Affiliate referral failed:', err.message)
+      processReferralOnSignup(user.id, referralCode.toUpperCase().trim()).catch(() =>
+        console.warn('[Register] Affiliate referral failed')
       )
     }
 
     // ✅ Email de bienvenue (async, ne bloque pas la réponse)
-    sendWelcomeEmail(user.email, user.name).catch((err) =>
-      console.warn('[Register] Welcome email failed:', err.message)
+    sendWelcomeEmail(user.email, user.name).catch(() =>
+      console.warn('[Register] Welcome email failed')
     )
 
     return NextResponse.json({
@@ -108,11 +111,10 @@ export async function POST(request: Request) {
         trialEndsAt: user.trialEndsAt,
       },
     }, { status: 201 })
-  } catch (error: any) {
-    console.error('[POST /api/auth/register]', error)
+  } catch {
     return NextResponse.json(
-      { success: false, error: error.message ?? 'Erreur serveur' },
-      { status: 500 }
+      { success: false, error: 'Inscription indisponible.' },
+      { status: 503 }
     )
   }
 }

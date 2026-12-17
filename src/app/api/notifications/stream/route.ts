@@ -63,8 +63,8 @@ export async function GET(request: Request) {
         if (unread.length > 0) {
           lastNotificationId = unread[0].id
         }
-      } catch (err) {
-        logger.error({ err: (err as Error).message }, 'SSE initial fetch failed')
+      } catch {
+        logger.error('SSE initial fetch failed')
       }
 
       // Polling loop
@@ -101,8 +101,8 @@ export async function GET(request: Request) {
             // Update lastNotificationId to the most recent
             lastNotificationId = newNotifications[0].id
           }
-        } catch (err) {
-          logger.error({ err: (err as Error).message }, 'SSE poll failed')
+        } catch {
+          logger.error('SSE poll failed')
         }
       }, POLL_INTERVAL_MS)
 
@@ -122,7 +122,7 @@ export async function GET(request: Request) {
         try {
           controller.close()
         } catch {}
-        logger.info({ userId }, 'SSE connection closed by client')
+        logger.info('SSE connection closed by client')
       })
     },
   })

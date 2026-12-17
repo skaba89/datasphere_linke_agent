@@ -1,5 +1,4 @@
 import { db } from '@/lib/db'
-import { logger } from '@/lib/logger'
 
 // ============================================================
 // Prospect Scoring — Scoring rule-based des prospects CRM
@@ -114,7 +113,7 @@ export function calculateProspectScore(input: ProspectScoreInput): ProspectScore
 // ============================================================
 export async function scoreProspect(prospectId: string): Promise<number> {
   const prospect = await db.prospect.findUnique({
-    where: { id: prospectId },
+    where: { id: prospectId, teamId: null },
     select: {
       id: true, stage: true, tags: true, linkedinUrl: true, email: true,
       messages: {
@@ -143,7 +142,7 @@ export async function scoreProspect(prospectId: string): Promise<number> {
   })
 
   await db.prospect.update({
-    where: { id: prospectId },
+    where: { id: prospectId, teamId: null },
     data: {
       score: result.score,
       scoredAt: new Date(),
@@ -160,6 +159,7 @@ export async function scoreAllProspectsForUser(userId: string): Promise<{
   scored: number
   errors: number
 }> {
+  const { logger } = await import('@/lib/logger')
   const prospects = await db.prospect.findMany({
     where: { userId },
     select: { id: true },
