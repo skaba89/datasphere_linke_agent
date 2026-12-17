@@ -6,7 +6,33 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  supply-chain:
+    name: Docker, SBOM and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm sbom --sbom-format=cyclonedx --omit=dev > sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-sbom
+          path: sbom.cdx.json
+          if-no-files-found: error
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Build production image without pushing
+        if: ${{ !cancelled() }}
+        run: docker build --tag datasphere:test .
+
   # ============================================================
   # Job 1 : Qualité code (lint + typecheck)
   # ============================================================
@@ -23,7 +49,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generate Prisma client
         run: npx prisma generate
@@ -61,7 +87,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generate Prisma client
         run: npx prisma generate
@@ -99,7 +125,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generate Prisma client
         run: npx prisma generate
@@ -147,7 +173,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generate Prisma client
         run: npx prisma generate
@@ -195,6 +221,11 @@ jobs:
           TEST_DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/datasphere_test?schema=public"
           LINKEDIN_TOKEN_ENCRYPTION_KEY: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
           CI: true
+
+      - name: Round-trip isolated PostgreSQL after Playwright
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci-restore.sh
 
       - name: Upload test report
         if: always()
