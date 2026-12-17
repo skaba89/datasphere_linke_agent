@@ -6,6 +6,13 @@ type Chunk = {
   terms: string[]
 }
 
+export type RagHit = {
+  untrusted: true
+  excerpt: string
+  score: number
+  citation: { sourceId: string; version: number; digest: string; start: number; end: number }
+}
+
 type Revision = {
   digest: string
   chunks: Chunk[]
@@ -80,7 +87,7 @@ export function createRagIndex(organizationId: string) {
       if (query.length > 512 || !Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('RAG query')
       const keywords = new Set(terms(query))
       if (!keywords.size || keywords.size > 32) throw new Error('RAG query')
-      const hits = []
+      const hits: RagHit[] = []
       for (const [sourceId, versions] of sources) {
         const { digest, chunks } = versions[versions.length - 1]
         for (const { start, excerpt, terms } of chunks) {
