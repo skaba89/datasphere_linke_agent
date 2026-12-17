@@ -53,6 +53,9 @@ test.describe('Health check', () => {
     expect(res.status()).toBe(200)
     const data = await res.json()
     expect(data.status).toBe('ok')
+    expect(data.database.migrations).toBe('OK')
+    expect(Object.keys(data).sort()).toEqual(['database', 'responseTimeMs', 'status', 'uptime'])
+    expect(Object.keys(data.database).sort()).toEqual(['migrations', 'status'])
     // database peut être 'ok' ou avoir un sous-objet selon la version
     const db = typeof data.database === 'object' ? data.database.status : data.database
     expect(db).toBe('ok')

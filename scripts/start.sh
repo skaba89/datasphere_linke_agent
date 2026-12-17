@@ -7,9 +7,12 @@ if [ -z "${DATABASE_URL:-}" ]; then
   echo "[DataSphere] FATAL: DATABASE_URL not set"
   exit 1
 fi
-if [ -z "${JWT_SECRET:-}" ] && [ -z "${DATASPHERE_AUTH_SECRET:-}" ]; then
-  echo "[DataSphere] WARNING: authentication secret not set"
+auth_secret="${JWT_SECRET:-${DATASPHERE_AUTH_SECRET:-}}"
+if [ "${#auth_secret}" -lt 32 ]; then
+  echo "[DataSphere] FATAL: invalid authentication configuration"
+  exit 1
 fi
+unset auth_secret
 
 # Fail closed on missing/foreign migration history, unapproved pending migrations,
 # or missing application schema. Do not retry destructive operations in background.

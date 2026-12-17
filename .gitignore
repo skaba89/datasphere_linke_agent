@@ -11,6 +11,10 @@
 /build
 
 # misc
+/backups/
+*.sql.gz
+*.dump
+*.backup
 .DS_Store
 *.pem
 
