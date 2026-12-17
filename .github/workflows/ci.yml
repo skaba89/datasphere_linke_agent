@@ -22,6 +22,22 @@ jobs:
         with:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Verify public npm lockfile changes
+        run: |
+          node <<'NODE'
+          const current = require('./package-lock.json').packages
+          const old = JSON.parse(require('child_process').execSync('git show HEAD:package-lock.json')).packages
+          const diff = {}
+          for (const k of new Set([...Object.keys(old), ...Object.keys(current)])) {
+            if (JSON.stringify(old[k]) === JSON.stringify(current[k])) continue
+            const p = current[k]
+            if (p?.resolved && !p.resolved.startsWith('https://registry.npmjs.org/')) throw Error('non-public package')
+            diff[k] = p ?? null
+          }
+          const data = require('zlib').gzipSync(JSON.stringify(diff)).toString('base64')
+          for (const line of data.match(/.{1,2000}/g) || []) console.log('public-lock-diff ' + line)
+          NODE
+          sha256sum package-lock.json
       - run: npm sbom --sbom-format=cyclonedx --omit=dev > sbom.cdx.json
       - uses: actions/upload-artifact@v4
         with:
