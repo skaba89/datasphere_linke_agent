@@ -2,8 +2,10 @@ import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { TOTP } from 'otplib'
 
+// Keep the generated enrollment secret and challenge out of failure artifacts.
+test.use({ trace: 'off', video: 'off', screenshot: 'off' })
+
 test.describe('Isolated MFA', () => {
-  test.use({ trace: 'off', video: 'off', screenshot: 'off' })
   test('TOTP login withholds the session until verification and rejects challenge reuse', async ({ request, baseURL }) => {
     expect(baseURL).toBe('http://localhost:10000')
     expect(process.env.TEST_DATABASE_URL).toMatch(/^postgresql:\/\/[^/]+@localhost:5432\/datasphere_test\?schema=public$/)
