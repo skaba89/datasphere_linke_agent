@@ -1,4 +1,10 @@
 node_modules
+backups/
+*.sql.gz
+*.dump
+*.backup
+*.pem
+.env.*
 .next
 .git
 .gitignore

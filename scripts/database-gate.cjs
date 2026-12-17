@@ -153,7 +153,10 @@ async function run() {
   const after = await inspectDatabase(urls.direct, urls.schema, PrismaClient)
   requireGate(!inspectHistory(after.tableNames, after.history, names).migrate, 'MIGRATIONS_NOT_COMPLETE')
   checkChecksums(after.history, files)
-  const app = await inspectDatabase(urls.runtime, urls.schema, PrismaClient, false)
+  const app = await inspectDatabase(urls.runtime, urls.schema, PrismaClient)
+  // The app role must be able to read the same history as the migration role.
+  inspectHistory(app.tableNames, app.history, names)
+  checkChecksums(app.history, files)
   const missing = missingSchema(Prisma.dmmf.datamodel.models, app.columns)
   requireGate(missing.length === 0, 'APPLICATION_SCHEMA_MISMATCH')
   console.log('[DataSphere] Database gate passed: migration history and application tables/columns verified')

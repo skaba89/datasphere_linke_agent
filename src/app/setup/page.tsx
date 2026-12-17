@@ -11,8 +11,6 @@ import { toast } from 'sonner'
 interface HealthData {
   status: string
   database: { status: string; migrations?: string; migrationError?: string }
-  envVars: Record<string, any>
-  integrations: Record<string, any>
   responseTimeMs: number
   uptime: string
 }
@@ -97,14 +95,6 @@ export default function SetupPage() {
                 <div className="flex items-center gap-2">
                   <StatusIcon ok={health.database?.migrations === 'OK'} />
                   <span>Migrations : {health.database?.migrations}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.envVars?.DATABASE_URL} />
-                  <span>DATABASE_URL</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusIcon ok={health.envVars?.DATASPHERE_AUTH_SECRET} />
-                  <span>AUTH_SECRET</span>
                 </div>
                 <div>Response: {health.responseTimeMs}ms</div>
                 <div>Uptime: {health.uptime}</div>
@@ -203,18 +193,6 @@ export default function SetupPage() {
                 <p className="font-medium mb-2">Database</p>
                 <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
                   {JSON.stringify(health.database, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <p className="font-medium mb-2">Env vars</p>
-                <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
-                  {JSON.stringify(health.envVars, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <p className="font-medium mb-2">Integrations</p>
-                <pre className="bg-slate-100 p-3 rounded text-xs overflow-x-auto">
-                  {JSON.stringify(health.integrations, null, 2)}
                 </pre>
               </div>
             </CardContent>
