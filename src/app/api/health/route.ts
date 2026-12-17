@@ -26,15 +26,15 @@ export async function GET() {
 
   // ─── Database ───
   try {
-    const result = await db.$queryRaw`SELECT 1 as ok`
+    await db.$queryRaw`SELECT 1 as ok`
     checks.database = {
       status: 'ok',
       message: 'PostgreSQL accessible',
     }
-  } catch (e: any) {
+  } catch {
     checks.database = {
       status: 'error',
-      message: e.message?.slice(0, 200) || 'Unknown DB error',
+      message: 'Database connection unavailable',
     }
     checks.status = 'degraded'
   }
@@ -89,14 +89,22 @@ export async function GET() {
 
   // ─── Database tables count (vérifie que les migrations sont appliquées) ───
   try {
+    // Check an application-specific relation and the Prisma migration ledger.
+    // A foreign database may have a User table but not the DataSphere schema.
+    await db.$queryRaw`SELECT id FROM "PostProposal" LIMIT 0`
+    await db.$queryRaw`SELECT id FROM "LinkedInAccount" LIMIT 0`
+    const [migrationLedger] = await db.$queryRaw<Array<{ exists: boolean }>>`
+      SELECT to_regclass(format('%I.%I', current_schema(), '_prisma_migrations')) IS NOT NULL AS "exists"
+    `
+    if (!migrationLedger?.exists) throw new Error('Missing migration history')
     const userCount = await db.user.count()
     checks.database.tableCount = {
       users: userCount,
     }
     checks.database.migrations = 'OK'
-  } catch (e: any) {
+  } catch {
     checks.database.migrations = 'PENDING_OR_FAILED'
-    checks.database.migrationError = e.message?.slice(0, 200)
+    checks.database.migrationError = 'Application schema or migration history unavailable'
     checks.status = 'degraded'
   }
 

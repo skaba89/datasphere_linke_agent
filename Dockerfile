@@ -3,7 +3,7 @@ FROM node:20-alpine AS base
 # ============================================================
 # DataSphere - Dockerfile production (Render)
 # - PostgreSQL
-# - prisma migrate deploy au démarrage
+# - Prisma database readiness gate before starting
 # - Port 10000
 # - Toutes les deps runtime copiées (pas de sélectif)
 # ============================================================
@@ -65,6 +65,7 @@ COPY --from=builder /app/package.json ./package.json
 
 # Script de démarrage
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/start.sh ./start.sh
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/database-gate.cjs ./database-gate.cjs
 RUN chmod +x ./start.sh
 
 # Dossier data writable

@@ -38,6 +38,9 @@ jobs:
       - name: ESLint
         run: npx eslint .
 
+      - name: Test startup database gate
+        run: node --test scripts/database-gate.test.cjs
+
       - name: Test migrations syntax (pg-mem)
         run: node scripts/test-migrations.js
 
@@ -151,8 +154,14 @@ jobs:
         env:
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/datasphere_test?schema=public"
 
-      - name: Apply migrations
-        run: npx prisma migrate deploy
+      - name: Apply migrations through production database gate
+        run: node scripts/database-gate.cjs
+        env:
+          ALLOW_EMPTY_DATABASE_BOOTSTRAP: "true"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/datasphere_test?schema=public"
+
+      - name: Recheck initialized DB without migration permission
+        run: node scripts/database-gate.cjs
         env:
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/datasphere_test?schema=public"
 
