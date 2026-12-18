@@ -22,7 +22,10 @@ test.describe('Isolated MFA', () => {
     const activation = await request.post('/api/2fa/setup', { data: { secret, token: await code() } })
     expect(activation.status()).toBe(201)
     expect((await request.post('/api/auth/logout')).status()).toBe(200)
-    const login = await request.post('/api/auth/login', { data })
+    // Dedicated documentation-range IP for this isolated fixture; the shared
+    // CI IP is intentionally exhausted by the separate rate-limit test.
+    const login = await request.post('/api/auth/login', { data, headers: { 'x-forwarded-for': '192.0.2.50' } })
+    expect(login.status()).toBe(200)
     const challenge = await login.json()
     expect(challenge.requiresTwoFactor).toBe(true)
     expect((await (await request.get('/api/auth/me')).json()).data).toBeNull()
@@ -39,15 +42,17 @@ for (const width of [390, 768, 1440]) {
   test('public pages fit viewport ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     for (const path of ['/', '/login', '/register']) {
+      const expectedPath = path === '/' ? '/login' : path
       const response = await page.goto(path)
       expect(response?.status()).toBe(200)
+      await page.waitForURL(url => url.pathname === expectedPath, { timeout: 10_000 })
       await expect(page.locator('body')).toBeVisible()
       await expect.poll(async () => {
         try {
-          return await page.evaluate(({ path, width }) => ({
-            ready: location.pathname === path && document.readyState === 'complete' && document.fonts.status === 'loaded',
+          return await page.evaluate(({ expectedPath, width }) => ({
+            ready: location.pathname === expectedPath && document.readyState === 'complete' && document.fonts.status === 'loaded',
             overflow: document.documentElement.scrollWidth > width,
-          }), { path, width })
+          }), { expectedPath, width })
         } catch (error) {
           if (/Execution context was destroyed|Cannot find context|navigation/i.test(String(error))) {
             return { ready: false, overflow: true }
