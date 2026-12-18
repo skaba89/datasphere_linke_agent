@@ -1,4 +1,4 @@
-import { TOTP, generateSecret } from 'otplib'
+import { generateSecret, generateURI, verify } from 'otplib'
 import QRCode from 'qrcode'
 import bcrypt from 'bcryptjs'
 import { randomBytes } from 'crypto'
@@ -13,12 +13,7 @@ import { randomBytes } from 'crypto'
 
 const APP_NAME = 'DataSphere'
 
-const totp = new TOTP({
-  issuer: APP_NAME,
-  digits: 6,
-  period: 30,
-  algorithm: 'sha1',
-})
+const TOTP_OPTIONS = { digits: 6, period: 30, algorithm: 'sha1' } as const
 
 // ============================================================
 // Génère un secret TOTP pour un user
@@ -32,7 +27,7 @@ export function generateTwoFactorSecret(_userEmail: string): string {
 // Format : otpauth://totp/DataSphere:email?secret=XXX&issuer=DataSphere
 // ============================================================
 export function generateOtpAuthUri(userEmail: string, secret: string): string {
-  return totp.toURI({ label: userEmail, secret })
+  return generateURI({ issuer: APP_NAME, label: userEmail, secret, ...TOTP_OPTIONS })
 }
 
 // ============================================================
@@ -51,7 +46,7 @@ export async function generateQrCodeDataUrl(otpauthUri: string): Promise<string>
 // ============================================================
 export async function verifyTwoFactorToken(token: string, secret: string): Promise<boolean> {
   try {
-    const result = await totp.verify(token.replace(/\s/g, ''), { secret })
+    const result = await verify({ token: token.replace(/\s/g, ''), secret, ...TOTP_OPTIONS })
     return result.valid === true
   } catch {
     return false
