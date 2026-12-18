@@ -15,7 +15,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma/
-RUN npm install
+RUN npm ci --no-fund
 
 # ─── Stage 2: builder ───
 FROM base AS builder
