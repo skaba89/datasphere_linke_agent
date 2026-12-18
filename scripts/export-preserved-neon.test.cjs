@@ -29,3 +29,31 @@ test('OVH wrapper parses and refuses unsafe endpoints before mounting', () => {
   assert.equal(result.status, 2)
   assert.match(result.stderr, /DIRECT_NEON_HOST_REQUIRED/)
 })
+
+test('Docker recovery helper transports the password on stdin and preserves SQL input', () => {
+  const helper = path.join(__dirname, 'recovery-pg-client.sh')
+  // Stub Docker locally; execute the exact shell command sent to its client.
+  // This fixture uses only a synthetic credential and no database/network.
+  const program = [
+    'set -euo pipefail',
+    'source "$1"',
+    'password="fixture with spaces and \\$ signs"',
+    'export PATH="$2:$PATH"',
+    'docker() {',
+    '  local arg',
+    '  for arg in "$@"; do [[ $arg != *"fixture with spaces"* ]] || return 42; done',
+    '  while [[ $1 != -c ]]; do shift; done',
+    '  shift',
+    '  /bin/sh -c "$1" "${@:2}"',
+    '}',
+    'printf "SELECT 42;\\n" | recovery_pg_client "sha256:' + 'a'.repeat(64) + '" psql',
+  ].join('\n')
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recovery-helper-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'psql'), '#!/bin/sh\n[ "$PGPASSWORD" = \'fixture with spaces and $ signs\' ] || exit 3\ncat\n', { mode: 0o700 })
+    const result = spawnSync('bash', ['-c', program, 'test', helper, dir], { encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, 'SELECT 42;\n')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})

@@ -4,11 +4,15 @@ on:
     branches: [main]
     paths:
       - 'scripts/export-preserved-neon*'
+      - 'scripts/recovery-pg-client.sh'
+      - 'scripts/ci-recovery-docker-client.sh'
       - '.github/workflows/recovery-export.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/export-preserved-neon*'
+      - 'scripts/recovery-pg-client.sh'
+      - 'scripts/ci-recovery-docker-client.sh'
       - '.github/workflows/recovery-export.yml'
 permissions:
   contents: read
@@ -19,5 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash -n scripts/export-preserved-neon.sh
+      - run: for f in scripts/export-preserved-neon.sh scripts/export-preserved-neon-ovh.sh scripts/recovery-pg-client.sh scripts/ci-recovery-docker-client.sh; do bash -n "$f"; done
       - run: node --test scripts/export-preserved-neon.test.cjs
+      - run: docker pull postgres:16
+      - run: bash scripts/ci-recovery-docker-client.sh

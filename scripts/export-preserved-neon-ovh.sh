@@ -8,7 +8,7 @@ die() { printf '%s\n' "$1" >&2; exit 2; }
 host=$1
 [[ $host =~ ^ep-[a-z0-9-]+\.[a-z0-9.-]+\.neon\.tech$ && $host != *-pooler.* ]] || die 'DIRECT_NEON_HOST_REQUIRED'
 [[ -t 0 ]] || die 'INTERACTIVE_TERMINAL_REQUIRED'
-for tool in gocryptfs mountpoint realpath psql pg_dump pg_restore docker sha256sum; do
+for tool in gocryptfs mountpoint realpath docker sha256sum; do
   command -v "$tool" >/dev/null || die "MISSING_TOOL: $tool"
 done
 [[ -c /dev/fuse && -r /dev/fuse && -w /dev/fuse ]] || die 'FUSE_NOT_AVAILABLE_USE_EXISTING_ENCRYPTED_VOLUME'

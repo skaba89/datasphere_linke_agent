@@ -5,16 +5,20 @@ A Neon branch is a useful recovery checkpoint, not an independent backup.
 
 ## Run on your own secure machine
 
-Use Bash in WSL/Linux or a trusted VPS, PostgreSQL 16 client tools, local Docker,
+Use Bash in WSL/Linux or a trusted VPS, local Docker with the PostgreSQL 16 image,
 and an existing encrypted private directory outside the git checkout. The
 database archive contains sensitive application data; do not upload it into
 GitHub, CI, chat, or an unencrypted shared directory.
 
 1. In Neon, select the preservation branch. Verify the parent and branch name;
    select its **direct** endpoint, disabling connection pooling.
-2. Install the PostgreSQL 16 client from official packages and obtain the
-   official PostgreSQL 16 Docker image locally. The script refuses remote
-   Docker contexts.
+2. Pull the official PostgreSQL 16 Docker image locally (`docker pull postgres:16`).
+   No PostgreSQL client or server packages are needed on the host. The script
+   refuses remote Docker contexts. On Ubuntu/OVH, install `git` and `gocryptfs`
+   separately; use `scripts/export-preserved-neon-ovh.sh` for an encrypted FUSE
+   directory. All dump bytes stream into that directory, without a Docker bind
+   mount. The source password travels on stdin to a short-lived client container;
+   it is not included in Docker configuration, command arguments, or files.
 3. Run:
 
    `bash scripts/export-preserved-neon.sh DIRECT_PRESERVATION_HOST /existing/encrypted/private/directory`
@@ -29,7 +33,7 @@ GitHub, CI, chat, or an unencrypted shared directory.
    `VERIFIED_RESTORE_AND_TABLE_COUNTS`. The archive contains the full database
    with original ownership/ACL metadata, not just selected application tables.
    The script records exact table counts before and after the dump, restores
-   into a temporary local PostgreSQL 16 container without networking or published
+   into a temporary local PostgreSQL 16 container with a temporary RAM-backed database directory (1 GiB limit), no networking or published
    ports, compares every table count, verifies the archive SHA-256, and destroys
    only that disposable local container. The archive is kept even after a
    failed verification, marked UNVERIFIED. Privileges and ownership are not
