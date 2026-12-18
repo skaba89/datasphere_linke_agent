@@ -1,0 +1,23 @@
+name: Recovery export guards
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/export-preserved-neon*'
+      - '.github/workflows/recovery-export.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/export-preserved-neon*'
+      - '.github/workflows/recovery-export.yml'
+permissions:
+  contents: read
+jobs:
+  recovery-export-preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n scripts/export-preserved-neon.sh
+      - run: node --test scripts/export-preserved-neon.test.cjs
