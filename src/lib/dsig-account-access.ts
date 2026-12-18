@@ -14,9 +14,9 @@ export type DsigAccountAccess =
   | { status: 'disabled' | 'unassigned' | 'misconfigured' }
   | { status: 'ready'; chat: BoundChat }
 
-type Settings = Pick<NodeJS.ProcessEnv,
+type Settings = Partial<Pick<NodeJS.ProcessEnv,
   'DSIG_GATEWAY_ENABLED' | 'DSIG_GATEWAY_ORIGIN' | 'DSIG_GATEWAY_ACCOUNTS_JSON' |
-  'DSIG_GATEWAY_MODEL' | 'DSIG_GATEWAY_FALLBACK_MODEL'>
+  'DSIG_GATEWAY_MODEL' | 'DSIG_GATEWAY_FALLBACK_MODEL'>>
 
 export function buildDsigAccountAccess(env: Settings): (userId: string) => DsigAccountAccess {
   if (env.DSIG_GATEWAY_ENABLED !== 'true') return () => ({ status: 'disabled' })
