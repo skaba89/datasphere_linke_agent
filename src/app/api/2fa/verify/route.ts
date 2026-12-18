@@ -73,7 +73,20 @@ export async function POST(request: Request) {
     if (user.twoFactorBackupCodes) {
       const [valid, newHashedCodes] = await verifyBackupCode(token, user.twoFactorBackupCodes)
       if (valid && newHashedCodes !== null) {
-        await db.user.update({ where: { id: user.id }, data: { twoFactorBackupCodes: newHashedCodes } })
+        // Consume only the exact snapshot that was verified. Concurrent requests,
+        // disabling MFA or rotating the secret must not issue an extra session.
+        const consumed = await db.user.updateMany({
+          where: {
+            id: user.id,
+            twoFactorEnabled: true,
+            twoFactorSecret: user.twoFactorSecret,
+            twoFactorBackupCodes: user.twoFactorBackupCodes,
+          },
+          data: { twoFactorBackupCodes: newHashedCodes },
+        })
+        if (consumed.count !== 1) {
+          return NextResponse.json({ success: false, error: 'Code 2FA invalide' }, { status: 401 })
+        }
         if (isLoginFlow) {
           await setSessionCookie(user.id)
           return NextResponse.json({
