@@ -16,6 +16,8 @@ if [[ $actual != "$expected" ]]; then
 fi
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 image=postgres:16
+endpoint=${DOCKER_HOST:-$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')}
+[[ $endpoint == unix://* || $endpoint == npipe://* ]] || { echo 'RESTORE_PROBE_LOCAL_DOCKER_REQUIRED' >&2; exit 2; }
 docker image inspect "$image" >/dev/null 2>&1 || { echo 'RESTORE_PROBE_LOCAL_IMAGE_REQUIRED' >&2; exit 2; }
 tmp=$(mktemp -d)
 container=''
@@ -52,7 +54,7 @@ if ! timeout 600 docker exec -i "$container" pg_restore --exit-on-error --single
 fi
 # Re-hash original after restore to detect archive changes during inspection.
 [[ "$(sha256sum -- "$backup" | awk '{print $1}')" == "$expected" ]] || { echo 'RESTORE_PROBE_ARCHIVE_CHANGED' >&2; exit 3; }
-sql() { pg psql -X -U postgres -d recovery_probe -At -v ON_ERROR_STOP=1 "$@"; }
+sql() { pg psql -X -U postgres -d recovery_probe -At -v ON_ERROR_STOP=1 "$@" 2> "$tmp/metadata.log"; }
 sql -c "SELECT COALESCE(json_agg(table_name), '[]'::json) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'" > "$tmp/tables.json"
 sql -c "SELECT COALESCE(json_agg(row_to_json(c)), '[]'::json) FROM (SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='public') c" > "$tmp/columns.json"
 if sql -c "SELECT to_regclass('public.\"_prisma_migrations\"') IS NOT NULL" | grep -qx t; then
