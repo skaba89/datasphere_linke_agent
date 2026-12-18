@@ -77,7 +77,7 @@ jobs:
         run: npx eslint .
 
       - name: Test startup database gate
-        run: node --test scripts/database-gate.test.cjs
+        run: node --test scripts/database-gate.test.cjs scripts/historical-restore-report.test.cjs
 
       - name: Test migrations syntax (pg-mem)
         run: node scripts/test-migrations.js
@@ -238,6 +238,22 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci-restore.sh
+
+      - name: Qualify historical restore probe using a synthetic CI archive
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          docker exec -i "$PG_CONTAINER" pg_dump -U postgres -Fc datasphere_test > "$dir/fixture.dump"
+          sha=$(sha256sum "$dir/fixture.dump" | awk '{print $1}')
+          if bash scripts/historical-restore-check.sh "$dir/fixture.dump" "$(printf '%064d' 0)"; then
+            echo "Incorrect hash accepted" >&2
+            exit 1
+          fi
+          bash scripts/historical-restore-check.sh "$dir/fixture.dump" "$sha"
 
       - name: Upload test report
         if: always()
