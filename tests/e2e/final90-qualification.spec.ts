@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { TOTP } from 'otplib'
+import { generate } from 'otplib'
 
 // Keep the generated enrollment secret and challenge out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
@@ -14,11 +14,10 @@ test.describe('Isolated MFA', () => {
     const setup = await request.post('/api/2fa/setup', { data: {} })
     expect(setup.status()).toBe(200)
     const { secret } = (await setup.json()).data
-    const totp = new TOTP({ digits: 6, period: 30, algorithm: 'sha1' })
     const code = async () => {
       const remaining = 30_000 - (Date.now() % 30_000)
-      if (remaining < 2000) await new Promise(resolve => setTimeout(resolve, remaining + 100))
-      return totp.generate({ secret })
+      if (remaining < 5000) await new Promise(resolve => setTimeout(resolve, remaining + 100))
+      return generate({ secret, digits: 6, period: 30, algorithm: 'sha1' })
     }
     const activation = await request.post('/api/2fa/setup', { data: { secret, token: await code() } })
     expect(activation.status()).toBe(201)
@@ -43,8 +42,19 @@ for (const width of [390, 768, 1440]) {
       const response = await page.goto(path)
       expect(response?.status()).toBe(200)
       await expect(page.locator('body')).toBeVisible()
-      await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(width)
+      await expect.poll(async () => {
+        try {
+          return await page.evaluate(({ path, width }) => ({
+            ready: location.pathname === path && document.readyState === 'complete' && document.fonts.status === 'loaded',
+            overflow: document.documentElement.scrollWidth > width,
+          }), { path, width })
+        } catch (error) {
+          if (/Execution context was destroyed|Cannot find context|navigation/i.test(String(error))) {
+            return { ready: false, overflow: true }
+          }
+          throw error
+        }
+      }, { timeout: 10_000, message: `${path} at ${width}px` }).toEqual({ ready: true, overflow: false })
     }
   })
 }
