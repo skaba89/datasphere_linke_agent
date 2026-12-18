@@ -30,7 +30,10 @@ test('a recovery code cannot create two concurrent sessions on PostgreSQL', asyn
     } })
     const clients = [a, b]
     const challenges = await Promise.all(clients.map(async client => {
-      const login = await client.post('/api/auth/login', { data: credentials })
+      const login = await client.post('/api/auth/login', {
+        data: credentials,
+        headers: { 'x-forwarded-for': '192.0.2.52' },
+      })
       expect(login.status()).toBe(200)
       const result = await login.json()
       expect(result.requiresTwoFactor).toBe(true)
