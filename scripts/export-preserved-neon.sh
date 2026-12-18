@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run only on a trusted local machine with encrypted storage, PostgreSQL 16+
-# client tools and local Docker. Never use Render/CI or the production DB.
+# Run only on a trusted local machine with encrypted storage, the official PostgreSQL 16 image
+# in local Docker (no host PostgreSQL client required). Never use Render/CI or the production DB.
 set -euo pipefail
 set +x
 umask 077
@@ -12,15 +12,18 @@ host=$1
 dest=$(realpath -- "$2")
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 [[ $dest != "$root" && $dest != "$root/"* ]] || die 'BACKUP_DIRECTORY_MUST_BE_OUTSIDE_REPOSITORY'
-for tool in psql pg_dump pg_restore docker sha256sum; do
+for tool in docker sha256sum; do
   command -v "$tool" >/dev/null || die "MISSING_TOOL: $tool"
-done
-for tool in psql pg_dump pg_restore; do
-  [[ $("$tool" --version) =~ PostgreSQL\)\ 16\. ]] || die "POSTGRES_16_CLIENT_REQUIRED: $tool"
 done
 endpoint=${DOCKER_HOST:-$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')}
 [[ $endpoint == unix://* || $endpoint == npipe://* ]] || die 'LOCAL_DOCKER_REQUIRED'
-docker image inspect postgres:16 >/dev/null 2>&1 || die 'LOCAL_POSTGRES_16_IMAGE_REQUIRED'
+image=$(docker image inspect --format '{{.Id}}' postgres:16 2>/dev/null) || die 'LOCAL_POSTGRES_16_IMAGE_REQUIRED'
+[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || die 'INVALID_LOCAL_IMAGE_ID'
+for tool in psql pg_dump pg_restore; do
+  version=$(docker run --rm --pull=never --network none --entrypoint "$tool" "$image" --version) || die "IMAGE_CLIENT_CHECK_FAILED: $tool"
+  [[ $version =~ PostgreSQL\)\ 16\. ]] || die "POSTGRES_16_CLIENT_REQUIRED: $tool"
+done
+source "$root/scripts/recovery-pg-client.sh"
 [[ -t 0 ]] || die 'INTERACTIVE_TERMINAL_REQUIRED'
 printf 'Verify this is the PRESERVATION branch direct endpoint in Neon: %s\n' "$host"
 read -r -p 'Type PRESERVATION to confirm (never use the production endpoint): ' ack
@@ -28,18 +31,19 @@ read -r -p 'Type PRESERVATION to confirm (never use the production endpoint): ' 
 read -r -p 'Database [neondb]: ' db
 read -r -p 'Neon role [neondb_owner]: ' role
 [[ ${db:-neondb} =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ && ${role:-neondb_owner} =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]] || die 'INVALID_DATABASE_OR_ROLE'
-# No URL or password argument, no shell history, no password in output.
+# No URL, password argument or Docker environment configuration.
+unset password PGPASSWORD
 read -r -s -p 'Neon database password: ' password
 printf '\n'
 [[ -n $password ]] || die 'PASSWORD_REQUIRED'
 export PGHOST="$host" PGPORT=5432 PGDATABASE="${db:-neondb}" PGUSER="${role:-neondb_owner}"
-export PGPASSWORD="$password" PGSSLMODE=verify-full PGSSLROOTCERT=system PGCHANNELBINDING=require PGCONNECT_TIMEOUT=15
+export PGSSLMODE=verify-full PGSSLROOTCERT=system PGCHANNELBINDING=require PGCONNECT_TIMEOUT=15
 export PGOPTIONS='-c default_transaction_read_only=on'
-unset password PGSERVICE PGSERVICEFILE PGHOSTADDR PGAPPNAME PGPASSFILE PGREQUIRESSL
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGAPPNAME PGPASSFILE PGREQUIRESSL
 dir=$(mktemp -d "$dest/datasphere-preservation.XXXXXXXX")
 container=''
 cleanup() {
-  unset PGPASSWORD
+  unset password PGPASSWORD
   if [[ -n $container ]]; then docker rm -f -v "$container" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
@@ -60,24 +64,26 @@ ORDER BY table_schema COLLATE "C",table_name COLLATE "C"
 COMMIT;
 SQL
 }
-source_sql() { psql -X -w -qAt -v ON_ERROR_STOP=1 "$@" 2>"$dir/source-private.log"; }
-source_sql -c "SELECT current_database(), current_setting('transaction_read_only')" > "$dir/source-db.txt" || die 'SOURCE_CONNECT_FAILED'
+source_sql() { recovery_pg_client "$image" psql -X -w -qAt -v ON_ERROR_STOP=1 "$@" 2>"$dir/source-private.log"; }
+source_sql -c "SELECT current_database(), current_setting('transaction_read_only')" </dev/null > "$dir/source-db.txt" || die 'SOURCE_CONNECT_FAILED'
 [[ $(cat "$dir/source-db.txt") == "$PGDATABASE|on" ]] || die 'SOURCE_READ_ONLY_CHECK_FAILED'
 # Abort on foreign tables: standard pg_dump does not include their remote data.
-foreign_count=$(source_sql -c "SELECT count(*) FROM information_schema.tables WHERE table_type='FOREIGN'")
+foreign_count=$(source_sql -c "SELECT count(*) FROM information_schema.tables WHERE table_type='FOREIGN'" </dev/null)
 [[ $foreign_count == 0 ]] || die 'FOREIGN_TABLES_REQUIRE_SEPARATE_BACKUP'
 counts | source_sql > "$dir/counts-before.jsonl" || die 'SOURCE_COUNT_FAILED'
 [[ -s $dir/counts-before.jsonl ]] || die 'EMPTY_INVENTORY_REFUSED'
-pg_dump -w -Fc --file="$dir/database.dump" 2>"$dir/dump-private.log" || die 'PG_DUMP_FAILED'
+recovery_pg_client "$image" pg_dump -w -Fc </dev/null >"$dir/database.dump" 2>"$dir/dump-private.log" || die 'PG_DUMP_FAILED'
 [[ -s $dir/database.dump ]] || die 'EMPTY_ARCHIVE'
 counts | source_sql > "$dir/counts-after.jsonl" || die 'SOURCE_RECOUNT_FAILED'
-unset PGPASSWORD PGHOST PGPORT PGDATABASE PGUSER PGSSLMODE PGSSLROOTCERT PGCHANNELBINDING PGOPTIONS PGCONNECT_TIMEOUT
+unset password PGPASSWORD PGHOST PGPORT PGDATABASE PGUSER PGSSLMODE PGSSLROOTCERT PGCHANNELBINDING PGOPTIONS PGCONNECT_TIMEOUT
 cmp -s "$dir/counts-before.jsonl" "$dir/counts-after.jsonl" || die 'SOURCE_COUNTS_CHANGED_DURING_BACKUP'
-pg_restore --list "$dir/database.dump" > "$dir/archive-toc-private.txt" 2>"$dir/restore-private.log" || die 'ARCHIVE_TOC_FAILED'
+docker run --rm -i --pull=never --network none --entrypoint pg_restore "$image" --list < "$dir/database.dump" > "$dir/archive-toc-private.txt" 2>"$dir/restore-private.log" || die 'ARCHIVE_TOC_FAILED'
 grep -Eq '^;[[:space:]]+Format: CUSTOM[[:space:]]*$' "$dir/archive-toc-private.txt" || die 'CUSTOM_FORMAT_REQUIRED'
 (cd "$dir" && sha256sum database.dump > SHA256SUMS)
-container=$(docker run --pull=never --detach --rm --network none --pids-limit 256 --memory 2g --cpus 2 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16)
+container=$(docker run --pull=never --detach --rm --network none --pids-limit 256 --memory 2g --cpus 2 \
+  --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=1g -e POSTGRES_HOST_AUTH_METHOD=trust "$image")
 [[ $(docker inspect -f '{{.HostConfig.NetworkMode}}' "$container") == none ]] || die 'ISOLATION_CHECK_FAILED'
+[[ $(docker inspect -f '{{index .HostConfig.Tmpfs "/var/lib/postgresql/data"}}' "$container") == *size=1g* ]] || die 'RESTORE_TMPFS_REQUIRED'
 ready=0
 for _ in $(seq 1 60); do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; then ready=1; break; fi
