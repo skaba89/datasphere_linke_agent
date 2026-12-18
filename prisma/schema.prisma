@@ -58,6 +58,7 @@ model User {
   // AI Agent Workspace
   agentTasks  AgentTask[]  @relation("UserAgentTasks")
   agentMemory AgentMemory[] @relation("UserAgentMemory")
+  ragCorpus RagCorpus?
 
   // Hermes — agent d'automatisation
   hermesConfig HermesConfig?
@@ -666,4 +667,14 @@ model OAuthConsumedState {
   createdAt DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+// Private document corpus; one row per authenticated user. Optimistic revision
+// protects document history and capacity checks against concurrent writes.
+model RagCorpus {
+  userId    String   @id
+  revision  Int      @default(0)
+  documents Json
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
