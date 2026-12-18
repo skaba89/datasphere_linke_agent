@@ -70,7 +70,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof DsigError) {
       if (error.reason === 'quota' || error.reason === 'rate_limit') {
-        const headers = Number.isFinite(error.retryAfterMs) && error.retryAfterMs !== undefined
+        const headers: Record<string, string> = Number.isFinite(error.retryAfterMs) && error.retryAfterMs !== undefined
           ? { 'Retry-After': String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))) } : {}
         return reply(429, { success: false, code: 'DSIG_RATE_LIMITED', requestId: error.requestId }, headers)
       }
